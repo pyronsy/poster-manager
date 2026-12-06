@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex">
 <title>Poster layout {{ label }}</title>
 <style>
+  @page { margin: .5in; }
   body { font: 16px/1.4 system-ui, sans-serif; color: #000; background: #fff; margin: 0 auto; max-width: 42rem; padding: 1rem; }
   h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
   h2 { font-size: 1.1rem; margin: 1.25rem 0 .4rem; break-after: avoid; }
@@ -16,17 +17,32 @@
   .empty { color: #555; }
   .bar { display: flex; gap: .75rem; margin: 0 0 1rem; }
   button, a.back { font: inherit; padding: .4rem .9rem; border: 1px solid #333; border-radius: .3rem; background: #f3f3f3; color: #000; text-decoration: none; cursor: pointer; }
-  @media print { .bar { display: none; } body { padding: 0; max-width: none; } th, td { border-bottom-color: #000; } }
+  #probe { position: absolute; visibility: hidden; left: 0; top: 0; width: 7.5in; height: 9.9in; pointer-events: none; }
+
+  /* How the sheet looks on paper. The script adds .printing before printing and measures it, so it must match. */
+  body.printing { max-width: none; width: 7.5in; margin: 0; padding: 0; font-size: 11pt; line-height: 1.25; }
+  body.printing .bar { display: none; }
+  body.printing h1 { font-size: 15pt; margin: 0; }
+  body.printing p { margin: 0 0 .3rem; }
+  body.printing h2 { font-size: 12pt; margin: .7rem 0 .2rem; }
+  body.printing th, body.printing td { padding: .12rem .4rem; border-bottom-color: #000; }
+  body.printing .cols { column-count: 2; column-gap: .4in; }
+  body.printing .cols .area { break-inside: auto; }
+  @media print { .bar { display: none; } }
 </style>
 </head>
 <body>
+<div id="probe"></div>
 <div class="bar"><button type="button" onclick="window.print()">Print</button><a class="back" href="{{ back }}">Back to layout</a></div>
+<div id="sheet">
 <h1>Poster layout</h1>
 <p>{{ label }}</p>
 {% if not has_layout %}
 <p class="empty">There is no layout for this week yet.</p>
 {% else %}
+<div class="{{ 'cols' if total > 18 else 'one' }}">
 {% for a in areas %}
+<div class="area">
 <h2>{{ a.name }} cases</h2>
 {% if not a.cases %}<p class="empty">No cases in this area.</p>{% else %}
 <table>
@@ -38,7 +54,29 @@
   </tbody>
 </table>
 {% endif %}
+</div>
 {% endfor %}
+</div>
 {% endif %}
+</div>
+<script>
+// Print on exactly one page: use the compact layout, then shrink the sheet if it is still taller than the page.
+(function () {
+  var sheet = document.getElementById("sheet"), probe = document.getElementById("probe");
+  function fit() {
+    document.body.classList.add("printing");
+    sheet.style.zoom = 1;
+    var room = probe.getBoundingClientRect().height, need = sheet.scrollHeight;
+    if (need > room) sheet.style.zoom = Math.max(0.25, (room / need) * 0.97);
+  }
+  function undo() { document.body.classList.remove("printing"); sheet.style.zoom = 1; }
+  window.addEventListener("beforeprint", fit);
+  window.addEventListener("afterprint", undo);
+  if (window.matchMedia) {
+    var query = window.matchMedia("print");
+    if (query.addEventListener) query.addEventListener("change", function (e) { if (e.matches) fit(); else undo(); });
+  }
+})();
+</script>
 </body>
 </html>

@@ -101,13 +101,33 @@ something at home (a NAS, say), open `config/config.json`, set `"allow_private_i
 - A fixed 1 to 5 star traffic rating for each inside case, set by an admin in Settings (it stays as set until changed); the planner puts the most anticipated titles in the highest-rated cases
 - Crew can ask for a title that is not in inventory (nothing is added to inventory; managers see it under Active requests). Only managers add titles.
 - Crew poster requests: anyone can ask for a poster and pick a specific design by its saved picture (or any design), each movie has a separate line for one-sheets and for standees, lines are first come, first served (ordered only by when each person asked), people past the number of copies in stock are shown as short, and a manager marks a poster as given (which takes one copy out of stock; Undo puts it back)
-- Movie search through TMDB, or add by hand
+- Movie search through TMDB, add by photo of the poster (Google Cloud Vision), or add by hand
 - Poster variants per movie (one-sheet or standee), +/- counts, exact counts, "leave out of case rotation"
 - An optional picture per variant: a manager pastes the web address of a picture of that design, the app saves a copy on the server, and the picture shows on the movie page and in the weekly layout. The copy is kept until that poster is deleted or its picture is changed
 - Run status per movie (later release, upcoming, showing, leaving soon, pull now) and an Awaiting stock list
 - Activity log of who changed what
 
 Not built yet: live sync between devices, home-screen install.
+
+## Add a movie by photo
+
+On **Add a movie**, managers press **Add by photo of the poster** and take (or choose) a picture of a poster. The app sends
+it to Google Cloud Vision's web detection (reverse image search), turns what Google says it is into guesses at the title, looks those
+up in TMDB, and shows the best matches. The manager picks the right one, enters how many copies they have, and it is added. Nothing is added without that choice.
+The picture link Google matched is also kept: the app downloads it (the same safety checks as pasted links) and saves it on a
+poster design called **From photo** with that many copies. If the first link fails it tries up to two more. If none can be saved, the
+movie and design are still added, with a message saying no picture was saved. Photographing a poster whose picture is already on a design
+adds the copies to that design instead of making a second one. Rename the design on the movie page.
+
+Set up (an admin does this once, under **Settings, Photo search**):
+1. In Google Cloud, create or pick a project, enable the **Cloud Vision API**, and turn on billing (Google requires it, even though the first 1,000 searches a month are free).
+2. Create an **API key** (APIs & Services, Credentials) and restrict it to the Cloud Vision API.
+3. Paste the key in Settings. Also set the monthly limit (900 by default), so the app stops before the free allowance runs out.
+   Check Google's current prices at https://cloud.google.com/vision/pricing.
+
+Notes: each photo uses one search, even when Google finds nothing. The count is by calendar month (UTC). Photos are sent to Google
+and are not kept by this app. On phones the page shrinks big photos before sending. The key is saved in `config.json`, or you can set
+`GOOGLE_VISION_API_KEY` in the environment. TMDB is still needed for the matching step.
 
 ## Creating accounts
 

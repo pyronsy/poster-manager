@@ -1097,6 +1097,7 @@ def test_the_print_list_shows_only_cases_and_titles(manager):
     assert "/layout/print?week=" in manager.get(f"/layout?week={week}").text
     page = manager.get(f"/layout/print?week={week}")
     assert page.status_code == 200 and "Case 1" in page.text and "Printed Movie" in page.text and "window.print()" in page.text
+    assert 'id="sheet"' in page.text and "beforeprint" in page.text          # the one-page fitting script is on the page
     assert "in stock" not in page.text and "\u2605" not in page.text and "<img" not in page.text and "Teaser" not in page.text
     assert "no layout for this week" in manager.get("/layout/print?week=2031-01-06").text
     sign_in_as_crew(manager, "sam")
@@ -1122,3 +1123,86 @@ def test_inventory_thumbnails_only_show_designs_in_stock(manager, monkeypatch):
     with db() as conn:
         conn.execute("UPDATE poster_variants SET image_url = NULL WHERE name = 'Teaser'")
     assert "tmdb-fallback" in manager.get("/").text                              # an in-stock design with no picture of its own uses the TMDB poster
+
+
+# ---------- add by photo ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+
+
+@pytest.fixture()
+def fake_google(monkeypatch):
+    from app import vision
+    monkeypatch.setattr(vision, "ask_google", lambda data: {"bestGuessLabels": [{"label": "big movie poster"}],
+                                                            "fullMatchingImages": [{"url": "https://broken.example/a.jpg"}, {"url": "https://cdn.example/big.jpg"}]})
+    monkeypatch.setattr(tmdb, "search_movies", lambda q: [{"tmdb_id": 7, "title": "Big Movie", "release_date": "2030-01-01",
+                                                          "popularity": 5, "poster_path": "/p.jpg"}])
+
+
+def test_add_by_photo_needs_both_keys_and_a_manager(manager, fake_google, monkeypatch):
+    page = manager.get("/movies/add/photo")
+    assert page.status_code == 200 and "Photo search isn't set up" in page.text and 'href="/movies/add/photo"' in manager.get("/movies/add").text
+    sent = manager.post("/movies/add/photo", files={"photo": ("p.png", PNG, "image/png")})
+    assert sent.status_code == 400 and "needs both" in sent.text
+    sign_in_as_crew(manager, "sam")
+    assert manager.get("/movies/add/photo").status_code == 403
+
+
+def test_a_photo_finds_the_movie_and_the_manager_adds_it(manager, fake_google, monkeypatch):
+    monkeypatch.setattr(tmdb, "get_key", lambda: "tmdbkey")
+    assert manager.post("/settings/vision", data={"api_key": "K" * 30, "monthly_limit": "5"}).status_code == 303
+    assert "0 of 5 photo searches" in manager.get("/movies/add/photo").text
+    page = manager.post("/movies/add/photo", files={"photo": ("p.png", PNG, "image/png")})
+    assert page.status_code == 200 and "Is it one of these?" in page.text and "Big Movie" in page.text and 'name="tmdb_id" value="7"' in page.text
+    assert "1 of 5 photo searches" in page.text
+    added = manager.post("/movies/add", data={"tmdb_id": "7", "title": "Big Movie", "release_date": "2030-01-01", "popularity": "5", "poster_path": "/p.jpg"})
+    assert added.status_code == 303 and "Big Movie" in manager.get("/").text
+
+
+def test_bad_photos_are_refused_and_not_counted(manager, fake_google, monkeypatch):
+    monkeypatch.setattr(tmdb, "get_key", lambda: "tmdbkey")
+    manager.post("/settings/vision", data={"api_key": "K" * 30, "monthly_limit": "5"})
+    assert "isn't a JPEG" in manager.post("/movies/add/photo", files={"photo": ("p.txt", b"hello", "text/plain")}).text
+    assert "too large" in manager.post("/movies/add/photo", files={"photo": ("p.png", PNG + b"0" * 7_400_000, "image/png")}).text
+    assert "0 of 5 photo searches" in manager.get("/movies/add/photo").text
+
+
+def test_the_vision_key_is_checked_and_never_shown(manager):
+    assert manager.post("/settings/vision", data={"api_key": "short key!"}).status_code == 400
+    assert manager.post("/settings/vision", data={"api_key": "K" * 30, "monthly_limit": "lots"}).status_code == 400
+    manager.post("/settings/vision", data={"api_key": "AIza" + "K" * 30, "monthly_limit": "900"})
+    page = manager.get("/settings").text
+    assert "A key is saved" in page and "AIza" + "K" * 30 not in page
+    manager.post("/settings/vision/remove")
+    assert "No key yet. Photo search is off." in manager.get("/settings").text
+
+
+def test_adding_from_a_photo_also_saves_the_matched_picture(manager, fake_google, monkeypatch):
+    monkeypatch.setattr(tmdb, "get_key", lambda: "tmdbkey")
+    manager.post("/settings/vision", data={"api_key": "K" * 30, "monthly_limit": "5"})
+    tried = []
+    def fake_download(url):
+        tried.append(url)
+        if "broken" in url:
+            raise images.ImageError("That link didn't work.")
+        return b"\x89PNG\r\n\x1a\n" + b"1" * 50
+    monkeypatch.setattr(images, "download", fake_download)
+    page = manager.post("/movies/add/photo", files={"photo": ("p.png", PNG, "image/png")}).text
+    assert 'name="photo_image" value="https://cdn.example/big.jpg"' in page and 'name="copies"' in page
+    form = {"tmdb_id": "7", "title": "Big Movie", "release_date": "2030-01-01", "popularity": "5", "poster_path": "/p.jpg",
+            "photo_image": ["https://broken.example/a.jpg", "https://cdn.example/big.jpg"], "copies": "3"}
+    done = manager.post("/movies/add", data=form)
+    assert done.status_code == 303 and tried == ["https://broken.example/a.jpg", "https://cdn.example/big.jpg"]   # the first link failed, the second was kept
+    movie = manager.get(done.headers["location"]).text
+    assert "From photo" in movie and "https://cdn.example/big.jpg" in movie and "3 in stock" in movie
+    again = manager.post("/movies/add", data={**form, "copies": "2"})                     # the same poster again adds copies, not a second design
+    assert "5 in stock" in manager.get(again.headers["location"]).text and manager.get(again.headers["location"]).text.count("From photo") == 1
+    plain = manager.post("/movies/add", data={"tmdb_id": "8", "title": "Typed Movie", "release_date": ""})
+    assert "From photo" not in manager.get(plain.headers["location"]).text                 # the ordinary add is unchanged
+
+
+def test_a_photo_with_no_saved_picture_still_adds_the_movie(manager, fake_google, monkeypatch):
+    monkeypatch.setattr(images, "download", lambda url: (_ for _ in ()).throw(images.ImageError("Blocked.")))
+    done = manager.post("/movies/add", data={"tmdb_id": "9", "title": "Odd Movie", "photo_image": ["https://x.example/a.jpg"], "copies": "1"})
+    page = manager.get(done.headers["location"]).text
+    assert "Odd Movie" in page and "no picture was saved" in page

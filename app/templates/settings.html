@@ -46,6 +46,21 @@
 </form>
 {% endif %}
 
+<h2 id="photo">Photo search (Google Cloud Vision)</h2>
+<p class="muted">Lets managers add a movie by photographing its poster. Google's reverse image search names the poster and TMDB finds the movie. Google gives 1,000 free searches a month; this app stops at the limit below so you stay inside it. It needs a Google Cloud project with the Cloud Vision API enabled and an API key. Used this month: <strong>{{ vision_used }} of {{ vision_limit }}</strong>.</p>
+{% if vision_source == 'saved' %}<p>A key is saved: <strong>{{ vision_hint }}</strong></p>
+{% elif vision_source == 'env' %}<p>Using the key from the server's environment: <strong>{{ vision_hint }}</strong>. A key saved here takes priority.</p>
+{% else %}<p>No key yet. Photo search is off.</p>{% endif %}
+<form method="post" action="/settings/vision" class="stack">
+  <label>{% if vision_source %}Replace the key{% else %}Google Cloud Vision key{% endif %}
+    <input type="password" name="api_key" autocomplete="off" spellcheck="false"{% if not vision_source %} required{% endif %}></label>
+  <label>Photo searches allowed per month <input name="monthly_limit" value="{{ vision_limit }}" inputmode="numeric"></label>
+  <button class="primary">Save</button>
+</form>
+{% if vision_source == 'saved' %}
+<form method="post" action="/settings/vision/remove" onsubmit="return confirm('Remove the saved Google Cloud Vision key? Photo search will stop working.')"><button class="danger">Remove saved key</button></form>
+{% endif %}
+
 <h2 id="signup">Self sign-up</h2>
 <p class="muted">When on, the sign-in page has a link where anyone who can reach this site creates their own crew account. Turn it off if the site is on the internet and you only want accounts you create.</p>
 <form method="post" action="/settings/signup" class="stack">

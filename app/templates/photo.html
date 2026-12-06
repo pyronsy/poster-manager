@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Add by photo{% endblock %}
+{% block content %}
+<h1>Add by photo</h1>
+<p class="muted">Take a clear, straight-on picture of the whole poster. Google's reverse image search finds out what it is, then the matching movies are looked up in TMDB. You choose the right one before anything is added.</p>
+
+{% if not vision_ready %}
+<p class="notice">Photo search isn't set up yet. {% if user.is_admin %}<a href="/settings#photo">Add a Google Cloud Vision key in Settings</a>.{% else %}An admin needs to add a Google Cloud Vision key in Settings.{% endif %}</p>
+{% elif not tmdb_ready %}
+<p class="notice">Movie search isn't set up yet. {% if user.is_admin %}<a href="/settings">Add your TMDB key in Settings</a>.{% else %}An admin needs to add the TMDB key in Settings.{% endif %}</p>
+{% else %}
+<form method="post" action="/movies/add/photo" enctype="multipart/form-data" class="stack" id="photo-form">
+  <label>Poster photo <input type="file" name="photo" id="photo" accept="image/*" capture="environment" required></label>
+  <button class="primary" id="photo-go">Find this movie</button>
+  <p class="muted" id="photo-wait" hidden>Searching. This takes a few seconds.</p>
+</form>
+<p class="muted">{{ used }} of {{ limit }} photo searches used this month.</p>
+{% endif %}
+
+{% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+
+{% if searched %}
+  {% if guesses %}<p class="muted">Google thinks this is: {% for g in guesses %}<strong>{{ g }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.</p>{% endif %}
+  {% if results %}
+  <h2>Is it one of these?</h2>
+  {% if photo_images %}<p class="muted">Adding one also saves the picture Google matched to your photo as a poster design ("From photo") with the number of copies you have.</p>
+  {% else %}<p class="muted">Google didn't find a matching picture link, so only the movie will be added.</p>{% endif %}
+  {% include "_results.html" %}
+  {% elif not error %}
+  <p class="empty">No movie matched that photo. Try again with the whole poster in the frame and less glare, or <a href="/movies/add">search by title</a>.</p>
+  {% endif %}
+{% endif %}
+<p><a href="/movies/add">Search by title or type it in instead</a></p>
+
+<script>
+// Phone photos can be huge. Shrink them in the browser before they are sent (the server also accepts normal-sized files as they are).
+(function () {
+  var input = document.getElementById("photo"), form = document.getElementById("photo-form");
+  if (!input || !window.DataTransfer || !window.HTMLCanvasElement) return;
+  var busy = false;
+  input.addEventListener("change", function () {
+    var file = input.files && input.files[0];
+    if (!file || !/^image\/(jpeg|png|webp)/.test(file.type) || file.size < 1500000) return;
+    busy = true;
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var scale = Math.min(1, 1800 / Math.max(img.width, img.height)), canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(function (blob) {
+        if (blob) { var list = new DataTransfer(); list.items.add(new File([blob], "poster.jpg", { type: "image/jpeg" })); input.files = list.files; }
+        URL.revokeObjectURL(url); busy = false;
+      }, "image/jpeg", 0.85);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); busy = false; };
+    img.src = url;
+  });
+  form.addEventListener("submit", function (e) {
+    if (busy) { e.preventDefault(); setTimeout(function () { form.requestSubmit(); }, 300); return; }
+    document.getElementById("photo-go").disabled = true; document.getElementById("photo-wait").hidden = false;
+  });
+})();
+</script>
+{% endblock %}

@@ -21,6 +21,8 @@ DEFAULTS = {
     "max_cases_per_title": 2,        # most cases one movie may fill in the same area
     "default_stars": 3.0,            # traffic weight of an inside case nobody has rated
     "allow_signup": True,            # anyone who can reach the site may create their own crew account
+    "vision_api_key": "",            # Google Cloud Vision key for searching by photo
+    "vision_monthly_limit": 900,     # photos per month; Google's free allowance is 1,000
     "public_url": "",                # the address people use to reach this site; password-reset links are built from it
     "smtp_host": "",                 # the mail server, used only for password-reset emails
     "smtp_port": 587,

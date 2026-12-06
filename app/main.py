@@ -9,13 +9,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, config, images, layouts, mailer, poster_requests, storage, tmdb
+from . import cases, config, images, layouts, mailer, poster_requests, storage, tmdb, vision
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -575,10 +575,46 @@ def add_movie_form(request: Request, q: str = "", user=Depends(require_manager))
                   searched=bool(q.strip()), tmdb_ready=tmdb.configured())
 
 
+def photo_context(**extra) -> dict:
+    return {"vision_ready": vision.configured(), "tmdb_ready": tmdb.configured(), "used": vision.used(),
+            "limit": vision.limit(), "searched": False, "results": [], "guesses": [], "error": None, **extra}
+
+
+@app.get("/movies/add/photo")
+def add_by_photo_form(request: Request, user=Depends(require_manager)):
+    return render(request, "photo.html", user, **photo_context())
+
+
+@app.post("/movies/add/photo")
+def add_by_photo(request: Request, photo: UploadFile = File(...), user=Depends(require_manager)):
+    data = photo.file.read(vision.MAX_PHOTO + 1)
+    problem, outcome = None, None
+    if not vision.configured() or not tmdb.configured():
+        problem = "Photo search needs both the Google Cloud Vision key and the TMDB key. An admin can add them in Settings."
+    elif not data:
+        problem = "Choose a photo first."
+    elif len(data) > vision.MAX_PHOTO:
+        problem = "That photo is too large (the limit is 7 MB). Take it again at a lower quality, or let the page shrink it first."
+    elif images.sniff(data) is None:
+        problem = "That isn't a JPEG, PNG, GIF or WebP picture."
+    else:
+        try:
+            outcome = vision.identify(data)
+        except (vision.VisionError, tmdb.TMDBError) as err:
+            problem = str(err)
+    if outcome is not None:
+        with db() as conn:
+            log(conn, user, "photo_search", f"{len(outcome['movies'])} possible movies")
+    return render(request, "photo.html", user, status_code=400 if problem else 200,
+                  **photo_context(error=problem, searched=outcome is not None,
+                                  results=(outcome or {}).get("movies", []), guesses=(outcome or {}).get("guesses", []),
+                                  photo_images=(outcome or {}).get("images", [])))
+
+
 @app.post("/movies/add")
 def add_movie(request: Request, title: str = Form(...), release_date: str = Form(""),
               tmdb_id: str = Form(""), popularity: float = Form(0), poster_path: str = Form(""),
-              user=Depends(require_manager)):
+              photo_image: list[str] = Form(default=[]), copies: int = Form(1), user=Depends(require_manager)):
     title = title.strip()
     release, problem = clean_date(release_date)
     if not title:
@@ -591,6 +627,8 @@ def add_movie(request: Request, title: str = Form(...), release_date: str = Form
         if tid:
             existing = conn.execute("SELECT id FROM movies WHERE tmdb_id = ?", (tid,)).fetchone()
             if existing:
+                if photo_image:                      # the same poster photographed again: count it, don't duplicate the design
+                    return add_photo_design(request, user, existing["id"], photo_image, copies, title, new_movie=False)
                 flash(request, f"{title} is already in the inventory.")
                 return go(f"/movies/{existing['id']}")
         cur = conn.execute(
@@ -602,9 +640,44 @@ def add_movie(request: Request, title: str = Form(...), release_date: str = Form
         connected = poster_requests.adopt_title_requests(conn, movie_id, title, tid)
         if connected:
             log(conn, user, "connect_title_requests", f"{title}: {connected} requests connected (any design)")
+    if photo_image:
+        return add_photo_design(request, user, movie_id, photo_image, copies, title, new_movie=True, connected=connected)
     flash(request, f"Added {title}. Now add its poster variants."
           + (f" {connected} waiting request{'s' if connected != 1 else ''} for this title {'were' if connected != 1 else 'was'} connected (any design)." if connected else ""))
     return go(f"/movies/{movie_id}")
+
+
+def add_photo_design(request: Request, user, movie_id: int, links: list, copies: int, title: str,
+                     new_movie: bool, connected: int = 0):
+    """After a photo search: keep the picture Google matched as a poster design of this movie, with the copies on hand.
+    A design that already uses one of those pictures just gets the copies added."""
+    links = [link for link in (clean_image_url(x)[0] for x in links[:3]) if link]
+    copies = max(0, min(copies, 999))
+    with db() as conn:
+        same = conn.execute(f"SELECT id FROM poster_variants WHERE movie_id = ? AND image_url IN ({','.join('?' * len(links))})",
+                            [movie_id, *links]).fetchone() if links else None
+        if same:
+            conn.execute("UPDATE poster_variants SET copies = copies + ? WHERE id = ?", (copies, same["id"]))
+            log(conn, user, "adjust_count", f"{title}: +{copies} from a photo of the same design")
+            flash(request, f"{title} is already in the inventory. Added {copies} to the design that uses the same picture.")
+            return go(f"/movies/{movie_id}#v{same['id']}")
+        cur = conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (?, 'From photo', 'one_sheet', ?)",
+                           (movie_id, copies))
+        variant_id = cur.lastrowid
+        log(conn, user, "add_variant", f"{title}: From photo (One-sheet), {copies} copies")
+    saved, last_problem = False, "Google didn't find a picture link for that poster."
+    for link in links:
+        last_problem = apply_variant_image(user, variant_id, link)
+        if not last_problem:
+            saved = True
+            break
+    note = f" {connected} waiting request{'s' if connected != 1 else ''} connected (any design)." if connected else ""
+    lead = f"Added {title}" if new_movie else f"{title} was already in the inventory; added a new design"
+    if saved:
+        flash(request, f"{lead} with the matched picture saved on a new design called \u201cFrom photo\u201d ({copies} on hand). Rename it on this page.{note}")
+    else:
+        flash(request, f"{lead} and a design called \u201cFrom photo\u201d ({copies} on hand), but no picture was saved. {last_problem}{note}", "error")
+    return go(f"/movies/{movie_id}#v{variant_id}")
 
 
 def request_lines_for(conn, movie_id: int, user, variants=None) -> list:
@@ -841,7 +914,8 @@ def settings_context() -> dict:
     tuning = [{"key": key, "label": label, "help": help_text, "lowest": lowest, "highest": highest,
                "step": step, "value": config.get(key)}
               for key, label, help_text, lowest, highest, step in config.TUNING]
-    return {"mail": mailer.current(), "mail_saved": bool(config.get("smtp_password")), "tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
+    return {"vision_source": vision.key_source(), "vision_hint": vision.key_hint(), "vision_used": vision.used(),
+            "vision_limit": vision.limit(), "mail": mailer.current(), "mail_saved": bool(config.get("smtp_password")), "tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
             "tuning": tuning, "config_problem": config.problem(), "storage": storage.status(),
             "star_choices": cases.STAR_CHOICES}
 
@@ -860,6 +934,45 @@ def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str
                       **settings_context())
     flash(request, "TMDB key saved.")
     return go("/settings")
+
+
+@app.post("/settings/vision")
+def settings_vision_save(request: Request, api_key: str = Form(""), monthly_limit: str = Form(""),
+                         user=Depends(require_admin)):
+    key = api_key.strip()
+    if key and not re.fullmatch(r"[A-Za-z0-9_\-]{20,100}", key):
+        problem = "That doesn't look like a Google Cloud API key. Copy it again from Google Cloud (APIs & Services, Credentials)."
+    elif monthly_limit.strip() and not (monthly_limit.strip().isdigit() and int(monthly_limit) <= 100000):
+        problem = "Enter the monthly limit as a whole number."
+    elif not key and not vision.configured():
+        problem = "Enter the Google Cloud Vision key."
+    else:
+        problem = None
+    if problem:
+        return render(request, "settings.html", user, status_code=400, error=problem, **settings_context())
+    changes = {}
+    if key:
+        changes["vision_api_key"] = key
+    if monthly_limit.strip():
+        changes["vision_monthly_limit"] = int(monthly_limit)
+    try:
+        config.save(**changes)
+    except config.ConfigError as err:
+        flash(request, str(err), "error")
+        return go("/settings#photo")
+    with db() as conn:
+        log(conn, user, "update_vision", ("key and " if key else "") + "monthly limit")
+    flash(request, "Photo search settings saved.")
+    return go("/settings#photo")
+
+
+@app.post("/settings/vision/remove")
+def settings_vision_remove(request: Request, user=Depends(require_admin)):
+    config.save(vision_api_key="")
+    with db() as conn:
+        log(conn, user, "remove_vision", "Google Cloud Vision key removed")
+    flash(request, "Google Cloud Vision key removed. Photo search is off.")
+    return go("/settings#photo")
 
 
 @app.post("/settings/email")
@@ -1007,7 +1120,7 @@ def layout_print(request: Request, week: str = "", user=Depends(require_manager)
     areas = [{"name": a["name"], "cases": [{"position": c["position"], "nickname": c["nickname"],
                                             "title": c["variant"]["title"] if c["variant"] else ""} for c in a["cases"]]}
              for a in view.get("areas", [])]
-    return render(request, "layout_print.html", user, label=layouts.week_label(start), areas=areas,
+    return render(request, "layout_print.html", user, label=layouts.week_label(start), areas=areas, total=sum(len(a["cases"]) for a in areas),
                   back=layout_url(start), has_layout=bool(view))
 
 

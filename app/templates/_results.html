@@ -1,0 +1,14 @@
+{% for r in results %}
+<form method="post" action="/movies/add" class="result">
+  <input type="hidden" name="tmdb_id" value="{{ r.tmdb_id }}">
+  <input type="hidden" name="title" value="{{ r.title }}">
+  <input type="hidden" name="release_date" value="{{ r.release_date }}">
+  <input type="hidden" name="popularity" value="{{ r.popularity }}">
+  <input type="hidden" name="poster_path" value="{{ r.poster_path }}">
+  {% if r.poster_path %}<img src="https://image.tmdb.org/t/p/w92{{ r.poster_path }}" alt="">{% else %}<div class="noposter small" aria-hidden="true"></div>{% endif %}
+  <div><strong>{{ r.title }}</strong><br><span class="muted">{{ r.release_date or 'No release date' }}</span></div>
+  {% if photo_images %}{% for link in photo_images %}<input type="hidden" name="photo_image" value="{{ link }}">{% endfor %}
+  <label class="copies">Copies <input type="number" name="copies" value="1" min="0" max="999" inputmode="numeric"></label>{% endif %}
+  <button class="primary">Add</button>
+</form>
+{% endfor %}

@@ -16,6 +16,11 @@ CREATE TABLE IF NOT EXISTS users (
   verified INTEGER NOT NULL DEFAULT 1              -- 0 for a self-made account until a manager or admin approves it
 );
 
+CREATE TABLE IF NOT EXISTS vision_usage (
+  month TEXT PRIMARY KEY,                          -- 'YYYY-MM'
+  count INTEGER NOT NULL DEFAULT 0                 -- photos sent to Google that month
+);
+
 CREATE TABLE IF NOT EXISTS password_resets (
   token_hash TEXT PRIMARY KEY,                     -- only a hash of the emailed token is kept
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
