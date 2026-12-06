@@ -288,7 +288,11 @@ def add_movie(request: Request, title: str = Form(...), release_date: str = Form
         )
         movie_id = cur.lastrowid
         log(conn, user, "add_movie", title)
-    flash(request, f"Added {title}. Now add its poster variants.")
+        connected = poster_requests.adopt_title_requests(conn, movie_id, title, tid)
+        if connected:
+            log(conn, user, "connect_title_requests", f"{title}: {connected} requests connected (any design)")
+    flash(request, f"Added {title}. Now add its poster variants."
+          + (f" {connected} waiting request{'s' if connected != 1 else ''} for this title {'were' if connected != 1 else 'was'} connected (any design)." if connected else ""))
     return go(f"/movies/{movie_id}")
 
 
@@ -871,18 +875,35 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
     return go("/requests")                 # a submitted request returns to the main Request a Poster page
 
 
+@app.get("/requests/title")
+def find_title(request: Request, q: str = "", user=Depends(require_user)):
+    """Search TMDB for a title that isn't in the inventory, so the request can be matched to it."""
+    results, error = [], None
+    if q.strip():
+        try:
+            results = tmdb.search_movies(q.strip())
+        except tmdb.TMDBError as err:
+            error = str(err)
+    with db() as conn:
+        in_inventory = {r["tmdb_id"]: r["id"] for r in conn.execute("SELECT id, tmdb_id FROM movies WHERE tmdb_id IS NOT NULL")}
+    return render(request, "request_title.html", user, q=q, results=results, error=error, searched=bool(q.strip()),
+                  in_inventory=in_inventory, tmdb_ready=tmdb.configured())
+
+
 @app.post("/requests/title")
-def create_title_request(request: Request, title: str = Form(""), kind: str = Form(""), user=Depends(require_user)):
+def create_title_request(request: Request, title: str = Form(""), kind: str = Form(""), tmdb_id: str = Form(""),
+                         release_date: str = Form(""), poster_path: str = Form(""), user=Depends(require_user)):
     """Ask for a poster of a title that isn't in the inventory (no movie record is created)."""
+    tid = int(tmdb_id) if tmdb_id.strip().isdigit() else None
     try:
         with db() as conn:
-            poster_requests.add_title_request(conn, user["id"], title, kind)
+            poster_requests.add_title_request(conn, user["id"], title, kind, tid, release_date.strip()[:10], poster_path.strip())
             log(conn, user, "request_title", f"{user['username']}: {' '.join(title.split())} ({poster_requests.LABELS[kind]})")
     except poster_requests.RequestError as err:
         flash(request, str(err), "error")
         return go("/requests")
     flash(request, f"Asked for the {poster_requests.LABELS[kind].lower()} poster of {' '.join(title.split())}. "
-                   "It isn't in the inventory yet, so a manager will see your request.")
+                   "It isn't in the inventory yet. When a manager adds it, your request connects automatically for any design.")
     return go("/requests")
 
 

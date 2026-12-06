@@ -56,15 +56,10 @@
 {% endif %}
 
 <h2>Not in the list?</h2>
-<p class="muted">Ask for a title that isn't in the inventory. This doesn't add the movie. A manager will see your request.</p>
-<form method="post" action="/requests/title" class="fields">
-  <label>Title <input name="title" required maxlength="200"></label>
-  <label>Poster
-    <select name="kind">
-      <option value="one_sheet">One-sheet</option>
-      <option value="bus_shelter">Standee</option>
-    </select></label>
-  <button class="primary">Request this title</button>
+<p class="muted">Search for the movie. Your request is matched to it, and when a manager adds the title to inventory it connects to your request automatically for any design. This doesn't add the movie.</p>
+<form method="get" action="/requests/title" class="fields">
+  <label>Title <input name="q" required maxlength="200"></label>
+  <button class="primary">Search</button>
 </form>
 
 <h2>Movies with requests</h2>

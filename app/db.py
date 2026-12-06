@@ -46,6 +46,10 @@ def init_db() -> None:
         request_columns = {row["name"] for row in conn.execute("PRAGMA table_info(poster_requests)")}
         if "variant_id" not in request_columns:
             conn.execute("ALTER TABLE poster_requests ADD COLUMN variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL")
+        title_columns = {row["name"] for row in conn.execute("PRAGMA table_info(title_requests)")}
+        for column, kind in (("tmdb_id", "INTEGER"), ("release_date", "TEXT"), ("poster_path", "TEXT")):
+            if column not in title_columns:
+                conn.execute(f"ALTER TABLE title_requests ADD COLUMN {column} {kind}")
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if "priority" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN priority INTEGER NOT NULL DEFAULT 5")

@@ -747,3 +747,18 @@ def test_a_title_already_in_inventory_must_be_requested_from_the_list(manager):
     sign_in_as_crew(manager, "sam")
     manager.post("/requests/title", data={"title": "big movie", "kind": "one_sheet"})
     assert "already in the inventory" in manager.get("/requests").text
+
+
+def test_adding_a_title_connects_the_crews_earlier_requests(manager):
+    sign_in_as_crew(manager, "sam")
+    manager.post("/requests/title", data={"title": "Future Film", "kind": "one_sheet", "tmdb_id": "777",
+                                          "release_date": "2027-03-01", "poster_path": "/x.jpg"})
+    assert "Future Film" in manager.get("/requests").text
+    sign_in_as_boss(manager)
+    response = manager.post("/movies/add", data={"tmdb_id": "777", "title": "Future Film", "release_date": "2027-03-01"})
+    movie_id = int(response.headers["location"].rsplit("/", 1)[1])
+    assert "connected (any design)" in manager.get(f"/movies/{movie_id}").text or "connected" in manager.get("/activity").text
+    assert "Future Film" not in manager.get("/requests/active").text.split("Titles not in inventory")[1]
+    sign_in_as(manager, "sam")
+    own = manager.get("/requests").text
+    assert "Future Film" in own and "any design" in own and "Not in inventory yet" not in own

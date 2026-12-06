@@ -54,3 +54,24 @@ def test_old_request_tables_gain_the_design_column():
     with db() as conn:
         row = conn.execute("SELECT kind, variant_id FROM poster_requests").fetchone()
         assert (row["kind"], row["variant_id"]) == ("one_sheet", None)
+
+
+def test_title_requests_table_gains_the_tmdb_columns():
+    if db_path().exists():
+        db_path().unlink()
+    old = sqlite3.connect(db_path())
+    old.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+          display_name TEXT NOT NULL, role TEXT NOT NULL, password_hash TEXT NOT NULL);
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('a', 'A', 'crew', 'x');
+        CREATE TABLE title_requests (id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, title TEXT NOT NULL,
+          kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting',
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT);
+        INSERT INTO title_requests (user_id, title, kind) VALUES (1, 'Old Ask', 'one_sheet');
+    """)
+    old.commit(); old.close()
+    init_db(); init_db()
+    with db() as conn:
+        row = conn.execute("SELECT title, tmdb_id, release_date, poster_path FROM title_requests").fetchone()
+        assert (row["title"], row["tmdb_id"], row["release_date"], row["poster_path"]) == ("Old Ask", None, None, None)

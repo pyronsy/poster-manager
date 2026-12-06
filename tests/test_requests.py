@@ -260,3 +260,34 @@ def test_title_requests_need_no_movie_and_leave_with_the_person():
         request_id = pr.waiting_titles(conn)[0]["id"]
         pr.cancel_title_request(conn, request_id)
         expect_error(lambda: pr.cancel_title_request(conn, request_id), "isn't waiting")
+
+
+def test_adding_a_title_connects_waiting_requests_for_any_design():
+    with fresh_db() as conn:
+        first = pr.add_title_request(conn, 1, "Matched Film", "one_sheet", tmdb_id=500, release_date="2027-01-01")
+        pr.add_title_request(conn, 2, "Matched Film", "bus_shelter", tmdb_id=500)
+        pr.add_title_request(conn, 3, "matched film", "one_sheet")                 # typed by hand, matches by title
+        pr.add_title_request(conn, 3, "Other Film", "one_sheet", tmdb_id=600)      # a different title is left alone
+        expect_error(lambda: pr.add_title_request(conn, 1, "Matched Film (2027)", "one_sheet", tmdb_id=500), "Already asked")
+        conn.execute("INSERT INTO movies (tmdb_id, title) VALUES (500, 'Matched Film')")
+        movie_id = conn.execute("SELECT id FROM movies WHERE tmdb_id = 500").fetchone()[0]
+        asked_at = conn.execute("SELECT created_at FROM title_requests WHERE id = ?", (first,)).fetchone()[0]
+        assert pr.adopt_title_requests(conn, movie_id, "Matched Film", 500) == 3
+        rows = conn.execute("SELECT user_id, kind, variant_id, status, created_at FROM poster_requests WHERE movie_id = ? ORDER BY user_id",
+                            (movie_id,)).fetchall()
+        assert [(r["user_id"], r["kind"], r["variant_id"], r["status"]) for r in rows] == [
+            (1, "one_sheet", None, "waiting"), (2, "bus_shelter", None, "waiting"), (3, "one_sheet", None, "waiting")]
+        assert rows[0]["created_at"] == asked_at                                  # keeps their original place in line
+        assert [t["title"] for t in pr.waiting_titles(conn)] == ["Other Film"]
+        expect_error(lambda: pr.add_title_request(conn, 1, "Matched Film", "one_sheet", tmdb_id=500), "already in the inventory")
+
+
+def test_connecting_skips_people_who_already_asked_for_the_movie():
+    with fresh_db() as conn:
+        pr.add_title_request(conn, 1, "Late Film", "one_sheet", tmdb_id=7)
+        conn.execute("INSERT INTO movies (tmdb_id, title) VALUES (7, 'Late Film')")
+        movie_id = conn.execute("SELECT id FROM movies WHERE tmdb_id = 7").fetchone()[0]
+        conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind) VALUES (?, 1, 'one_sheet')", (movie_id,))
+        assert pr.adopt_title_requests(conn, movie_id, "Late Film", 7) == 0
+        assert pr.waiting_titles(conn) == []
+        assert conn.execute("SELECT COUNT(*) FROM poster_requests WHERE movie_id = ?", (movie_id,)).fetchone()[0] == 1

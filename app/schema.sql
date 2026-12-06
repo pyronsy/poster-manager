@@ -103,6 +103,9 @@ CREATE TABLE IF NOT EXISTS title_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
+  tmdb_id INTEGER,            -- the TMDB title this request is matched to (empty if typed by hand)
+  release_date TEXT,
+  poster_path TEXT,
   kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
   status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'cancelled')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),

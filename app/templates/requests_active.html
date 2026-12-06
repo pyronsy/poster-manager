@@ -57,7 +57,7 @@
   <tbody>
   {% for t in titles %}
   <tr>
-    <td>{{ t.title }}</td><td>{{ t.kind_label }}</td><td>{{ t.display_name }}</td><td>{{ t.priority }}</td><td>{{ t.created_at[:10] }}</td>
+    <td>{{ t.title }}{% if t.release_date %} <span class="muted">({{ t.release_date[:4] }})</span>{% endif %}{% if t.tmdb_id %} <span class="pill">TMDB match</span>{% endif %}</td><td>{{ t.kind_label }}</td><td>{{ t.display_name }}</td><td>{{ t.priority }}</td><td>{{ t.created_at[:10] }}</td>
     <td>
       <a class="button" href="/movies/add?q={{ t.title|urlencode }}">Add to inventory</a>
       <form method="post" action="/requests/title/{{ t.id }}/cancel" class="inline"><button>Dismiss</button></form>

@@ -157,8 +157,9 @@ def undo_give(conn, request_id: int) -> bool:
     return restored
 
 
-def add_title_request(conn, user_id: int, title: str, kind: str) -> int:
-    """Ask for a poster of a title that isn't in the inventory. Creates no movie record."""
+def add_title_request(conn, user_id: int, title: str, kind: str, tmdb_id=None, release_date=None, poster_path=None) -> int:
+    """Ask for a poster of a title that isn't in the inventory. Creates no movie record.
+    With a tmdb_id the request is matched to that TMDB title, so it can be connected automatically when the title is added."""
     title = " ".join(title.split())
     if kind not in KINDS:
         raise RequestError("Choose one-sheet or standee.")
@@ -166,12 +167,37 @@ def add_title_request(conn, user_id: int, title: str, kind: str) -> int:
         raise RequestError("Enter the title you're looking for.")
     if len(title) > 200:
         raise RequestError("That title is too long.")
-    if conn.execute("SELECT 1 FROM movies WHERE title = ? COLLATE NOCASE", (title,)).fetchone():
+    if conn.execute("SELECT 1 FROM movies WHERE (tmdb_id = ? AND ? IS NOT NULL) OR title = ? COLLATE NOCASE",
+                    (tmdb_id, tmdb_id, title)).fetchone():
         raise RequestError(f"{title} is already in the inventory. Choose it from the movie list instead.")
-    if conn.execute("SELECT 1 FROM title_requests WHERE user_id = ? AND kind = ? AND status = 'waiting' AND title = ? COLLATE NOCASE",
-                    (user_id, kind, title)).fetchone():
+    if conn.execute("""SELECT 1 FROM title_requests WHERE user_id = ? AND kind = ? AND status = 'waiting'
+                       AND ((tmdb_id = ? AND ? IS NOT NULL) OR title = ? COLLATE NOCASE)""",
+                    (user_id, kind, tmdb_id, tmdb_id, title)).fetchone():
         raise RequestError("Already asked for that title. It's waiting for a manager.")
-    return conn.execute("INSERT INTO title_requests (user_id, title, kind) VALUES (?, ?, ?)", (user_id, title, kind)).lastrowid
+    return conn.execute("INSERT INTO title_requests (user_id, title, tmdb_id, release_date, poster_path, kind) VALUES (?, ?, ?, ?, ?, ?)",
+                        (user_id, title, tmdb_id, release_date or None, poster_path or None, kind)).lastrowid
+
+
+def adopt_title_requests(conn, movie_id: int, title: str, tmdb_id=None) -> int:
+    """A title was added to the inventory: turn the waiting requests for it into normal requests for any design.
+    Requests match by TMDB id, or by title when they were typed by hand. People keep their original time in line.
+    Returns how many were connected."""
+    rows = conn.execute(
+        """SELECT t.* FROM title_requests t JOIN users u ON u.id = t.user_id
+           WHERE t.status = 'waiting' AND u.active = 1
+             AND ((t.tmdb_id IS NOT NULL AND t.tmdb_id = ?) OR (t.tmdb_id IS NULL AND t.title = ? COLLATE NOCASE)
+                  OR (? IS NULL AND t.title = ? COLLATE NOCASE))
+           ORDER BY t.created_at, t.id""", (tmdb_id, title, tmdb_id, title)).fetchall()
+    connected = 0
+    for row in rows:
+        taken = conn.execute("SELECT 1 FROM poster_requests WHERE movie_id = ? AND user_id = ? AND kind = ? AND status IN ('waiting', 'given')",
+                             (movie_id, row["user_id"], row["kind"])).fetchone()
+        if not taken:
+            conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, variant_id, created_at) VALUES (?, ?, ?, NULL, ?)",
+                         (movie_id, row["user_id"], row["kind"], row["created_at"]))
+            connected += 1
+        conn.execute("DELETE FROM title_requests WHERE id = ?", (row["id"],))
+    return connected
 
 
 def get_title_request(conn, request_id: int):
@@ -193,7 +219,7 @@ def cancel_title_request(conn, request_id: int):
 def waiting_titles(conn, user_id=None) -> list:
     where, args = ("AND t.user_id = ?", (user_id,)) if user_id else ("", ())
     rows = conn.execute(
-        f"""SELECT t.id, t.user_id, t.title, t.kind, t.created_at, u.display_name, u.priority
+        f"""SELECT t.id, t.user_id, t.title, t.tmdb_id, t.release_date, t.poster_path, t.kind, t.created_at, u.display_name, u.priority
             FROM title_requests t JOIN users u ON u.id = t.user_id
             WHERE t.status = 'waiting' {where} ORDER BY u.priority, t.created_at, t.id""", args).fetchall()
     return [{**dict(r), "kind_label": LABELS[r["kind"]]} for r in rows]
