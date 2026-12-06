@@ -44,3 +44,12 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- One row per physical poster case. Area names ("Inside", "Outdoor") are kept in the settings table.
+CREATE TABLE IF NOT EXISTS cases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  area TEXT NOT NULL CHECK (area IN ('inside', 'outdoor')),
+  position INTEGER NOT NULL,            -- 1, 2, 3... within the area
+  nickname TEXT NOT NULL DEFAULT '',
+  UNIQUE (area, position)
+);

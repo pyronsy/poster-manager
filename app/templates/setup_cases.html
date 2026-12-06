@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Set up poster cases{% endblock %}
+{% block content %}
+<section class="narrow wide">
+  <p class="muted">Step 3 of 3: poster cases</p>
+  <h1>Set up your poster cases</h1>
+  <p>Tell the app how many poster cases you have in each area. The numbers below are a starting point, so change them to match your theater. You can give each case a nickname later in Settings.</p>
+  <form method="post" action="/setup/cases" class="stack">
+    {% for a in areas %}
+    <fieldset>
+      <legend>{{ a.name }} cases</legend>
+      <label>Area name <input name="{{ a.key }}_name" value="{{ a.name }}" maxlength="40"></label>
+      <label>Number of cases <input type="number" name="{{ a.key }}_count" min="0" max="60" value="{{ a.count }}" required></label>
+    </fieldset>
+    {% endfor %}
+    <button class="primary">Save and finish</button>
+  </form>
+  <form method="post" action="/setup/cases/skip" class="skip">
+    <button class="link">Skip for now</button>
+    <span class="muted">You can set this up later in Settings.</span>
+  </form>
+</section>
+{% endblock %}

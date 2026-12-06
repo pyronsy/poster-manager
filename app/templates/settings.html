@@ -27,4 +27,26 @@
   <button class="danger">Remove saved key</button>
 </form>
 {% endif %}
+
+<h2 id="cases">Poster cases</h2>
+<p>Set how many cases you have in each area and nickname them so the crew knows which is which. Lowering a number removes the highest-numbered cases.</p>
+{% for a in areas %}
+<form method="post" action="/settings/cases/{{ a.key }}" class="case-area" id="{{ a.key }}">
+  <h3>{{ a.name }} cases</h3>
+  <div class="fields">
+    <label>Area name <input name="area_name" value="{{ a.name }}" maxlength="40"></label>
+    <label>Number of cases <input type="number" name="count" min="0" max="60" value="{{ a.count }}" required></label>
+  </div>
+  {% if a.cases %}
+  <div class="case-list">
+    {% for c in a.cases %}
+    <label>Case {{ c.position }} <input name="nickname" value="{{ c.nickname }}" maxlength="40" placeholder="Nickname, like left of box office"></label>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="empty">No cases yet. Enter a number above and save to add them.</p>
+  {% endif %}
+  <button class="primary">Save {{ a.name|lower }} cases</button>
+</form>
+{% endfor %}
 {% endblock %}

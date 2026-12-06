@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import tmdb
+from . import cases, tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, delete_setting, init_db, log, save_setting
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -391,19 +391,25 @@ def setup_tmdb_submit(request: Request, api_key: str = Form(""), skip_test: str 
     problem, unreachable = apply_tmdb_key(user, api_key, bool(skip_test))
     if problem:
         return render(request, "setup_tmdb.html", user, status_code=400, error=problem, unreachable=unreachable)
-    flash(request, "Movie search is ready. Add your first movie.")
-    return go("/")
+    flash(request, "Movie search is ready.")
+    return go("/setup/cases")
 
 
 @app.post("/setup/tmdb/skip")
 def setup_tmdb_skip(request: Request, user=Depends(require_manager)):
     flash(request, "Skipped movie search for now. You can still type movies in, or add the key later in Settings.")
-    return go("/")
+    return go("/setup/cases")
+
+
+def settings_context() -> dict:
+    with db() as conn:
+        areas = cases.overview(conn)
+    return {"tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas}
 
 
 @app.get("/settings")
 def settings_page(request: Request, user=Depends(require_manager)):
-    return render(request, "settings.html", user, tmdb_source=tmdb.key_source(), tmdb_hint=tmdb.key_hint())
+    return render(request, "settings.html", user, **settings_context())
 
 
 @app.post("/settings/tmdb")
@@ -412,7 +418,7 @@ def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str
     problem, unreachable = apply_tmdb_key(user, api_key, bool(skip_test))
     if problem:
         return render(request, "settings.html", user, status_code=400, error=problem, unreachable=unreachable,
-                      tmdb_source=tmdb.key_source(), tmdb_hint=tmdb.key_hint())
+                      **settings_context())
     flash(request, "TMDB key saved.")
     return go("/settings")
 
@@ -424,6 +430,50 @@ def settings_tmdb_remove(request: Request, user=Depends(require_manager)):
         log(conn, user, "remove_tmdb_key", "TMDB key removed")
     flash(request, "TMDB key removed.")
     return go("/settings")
+
+
+@app.post("/settings/cases/{area}")
+def settings_cases_save(request: Request, area: str, area_name: str = Form(""), count: int = Form(...),
+                        nickname: list[str] = Form(default=[]), user=Depends(require_manager)):
+    if area not in cases.AREAS:
+        raise HTTPException(status_code=404, detail="Unknown area.")
+    if not 0 <= count <= cases.MAX_CASES:
+        flash(request, f"Use a number of cases from 0 to {cases.MAX_CASES}.", "error")
+        return go(f"/settings#{area}")
+    with db() as conn:
+        cases.save_area(conn, area, area_name, count, nickname)
+        log(conn, user, "update_cases", f"{area}: {count} cases")
+    flash(request, "Cases saved.")
+    return go(f"/settings#{area}")
+
+
+@app.get("/setup/cases")
+def setup_cases_form(request: Request, user=Depends(require_manager)):
+    with db() as conn:
+        areas = cases.overview(conn, prefill_defaults=True)
+    return render(request, "setup_cases.html", user, areas=areas)
+
+
+@app.post("/setup/cases")
+def setup_cases_submit(request: Request, inside_name: str = Form(""), inside_count: int = Form(...),
+                       outdoor_name: str = Form(""), outdoor_count: int = Form(...),
+                       user=Depends(require_manager)):
+    wanted = {"inside": (inside_name, inside_count), "outdoor": (outdoor_name, outdoor_count)}
+    if any(not 0 <= count <= cases.MAX_CASES for _, count in wanted.values()):
+        flash(request, f"Use a number of cases from 0 to {cases.MAX_CASES}.", "error")
+        return go("/setup/cases")
+    with db() as conn:
+        for area, (name, count) in wanted.items():
+            cases.save_area(conn, area, name, count)
+            log(conn, user, "update_cases", f"{area}: {count} cases")
+    flash(request, "Setup is finished. Add your first movie.")
+    return go("/")
+
+
+@app.post("/setup/cases/skip")
+def setup_cases_skip(request: Request, user=Depends(require_manager)):
+    flash(request, "Setup is finished. You can set up your poster cases any time in Settings.")
+    return go("/")
 
 
 # ---------- crew accounts (managers only) ----------

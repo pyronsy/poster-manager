@@ -112,14 +112,14 @@ def test_search_without_key_points_managers_to_settings(manager):
 def test_setup_continues_to_the_tmdb_step(client):
     response = client.post("/setup", data={"username": "boss", "display_name": "", "password": "longenough1"})
     assert response.headers["location"] == "/setup/tmdb"
-    assert "Step 2 of 2" in client.get("/setup/tmdb").text
+    assert "Step 2 of 3" in client.get("/setup/tmdb").text
 
 
 def test_wizard_tests_and_saves_key(manager, monkeypatch):
     tested = []
     monkeypatch.setattr(tmdb, "check_key", lambda key: tested.append(key))
     response = manager.post("/setup/tmdb", data={"api_key": "  abc123  "})
-    assert response.status_code == 303 and response.headers["location"] == "/"
+    assert response.status_code == 303 and response.headers["location"] == "/setup/cases"
     assert tested == ["abc123"] and tmdb.configured()
     settings = manager.get("/settings").text
     assert "abc123" not in settings and "c123" in settings          # only the last four show
@@ -146,7 +146,7 @@ def test_unreachable_tmdb_offers_save_without_testing(manager, monkeypatch):
 
 
 def test_skipping_the_key_step(manager):
-    assert manager.post("/setup/tmdb/skip").headers["location"] == "/"
+    assert manager.post("/setup/tmdb/skip").headers["location"] == "/setup/cases"
     assert not tmdb.configured()
     assert "Movie search isn't set up yet" in manager.get("/").text
 
@@ -199,3 +199,57 @@ def test_only_managers_delete_movies(manager):
     movie_id = add_movie(manager)
     assert manager.post(f"/movies/{movie_id}/delete").status_code == 303
     assert manager.get(f"/movies/{movie_id}").status_code == 404
+
+
+# ---------- poster cases ----------
+
+def test_wizard_offers_starting_counts_and_saves_cases(manager):
+    page = manager.get("/setup/cases").text
+    assert "Step 3 of 3" in page and 'value="19"' in page and 'value="12"' in page
+
+    response = manager.post("/setup/cases", data={"inside_name": "Lobby", "inside_count": "5",
+                                                  "outdoor_name": "", "outdoor_count": "3"})
+    assert response.headers["location"] == "/"
+    settings = manager.get("/settings").text
+    assert "Lobby cases" in settings and "Outdoor cases" in settings
+    assert "Case 5" in settings and "Case 6" not in settings
+
+
+def test_skipping_case_setup(manager):
+    assert manager.post("/setup/cases/skip").headers["location"] == "/"
+    assert "No cases yet" in manager.get("/settings").text
+
+
+def test_nicknames_and_area_names_are_saved(manager):
+    manager.post("/settings/cases/outdoor", data={"area_name": "Front of house", "count": "3",
+                                                  "nickname": ["Left of doors", "", "Far right"]})
+    page = manager.get("/settings").text
+    assert "Front of house cases" in page
+    assert 'value="Left of doors"' in page and 'value="Far right"' in page
+
+
+def test_changing_the_count_keeps_nicknames_and_trims_from_the_end(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "3", "nickname": ["A", "B", "C"]})
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "5", "nickname": ["A", "B", "C"]})
+    page = manager.get("/settings").text
+    assert "Case 5" in page and 'value="C"' in page
+
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2", "nickname": ["A", "B", "C", "", ""]})
+    page = manager.get("/settings").text
+    assert "Case 3" not in page and 'value="A"' in page and 'value="C"' not in page
+
+
+def test_case_count_limits_and_unknown_area(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "61"})
+    assert "from 0 to 60" in manager.get("/settings").text
+    assert manager.post("/settings/cases/rooftop", data={"count": "2"}).status_code == 404
+
+
+def test_crew_cannot_change_cases(manager):
+    manager.post("/users", data={"username": "sam", "display_name": "Sam", "role": "crew"})
+    temp = re.search(r"Temporary password: (\w+)", manager.get("/users").text).group(1)
+    manager.post("/logout")
+    manager.post("/login", data={"username": "sam", "password": temp})
+    manager.post("/password", data={"current": temp, "new": "my-own-pass", "confirm": "my-own-pass"})
+    assert manager.post("/settings/cases/inside", data={"count": "4"}).status_code == 403
+    assert manager.get("/setup/cases").status_code == 403
