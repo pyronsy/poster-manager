@@ -2,12 +2,20 @@
 {% block title %}Request a Poster{% endblock %}
 {% block content %}
 <h1>Request a Poster</h1>
-<p class="muted">Ask for a poster to take home when a movie leaves. Each movie has a line for one-sheets and a separate line for bus shelters, ordered by priority and then by who asked first.</p>
+<p class="muted">Ask for a poster to take home when a movie leaves. Each movie has a line for one-sheets and a separate line for standees, ordered by priority and then by who asked first.</p>
 
 <h2>Your requests</h2>
-{% if not mine %}
+{% if my_titles %}
+<ul class="request-list">
+  {% for t in my_titles %}
+  <li>{{ t.title }}, {{ t.kind_label|lower }} <span class="pill off">Not in inventory yet</span>
+    <form method="post" action="/requests/title/{{ t.id }}/cancel" class="inline"><button>Cancel</button></form></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if not mine and not my_titles %}
 <p class="empty">You haven't asked for any posters yet.</p>
-{% else %}
+{% elif mine %}
 <ul class="request-list">
   {% for r in mine %}
   <li>
@@ -46,7 +54,18 @@
 </form>
 <p class="muted">You'll see the designs for that movie and can pick one, or ask for any design.</p>
 {% endif %}
-<p><a class="button" href="/movies/add">Add a new title</a> <span class="muted">Not in the list? Add the movie to inventory first, then come back to request it.</span></p>
+
+<h2>Not in the list?</h2>
+<p class="muted">Ask for a title that isn't in the inventory. This doesn't add the movie. A manager will see your request.</p>
+<form method="post" action="/requests/title" class="fields">
+  <label>Title <input name="title" required maxlength="200"></label>
+  <label>Poster
+    <select name="kind">
+      <option value="one_sheet">One-sheet</option>
+      <option value="bus_shelter">Standee</option>
+    </select></label>
+  <button class="primary">Request this title</button>
+</form>
 
 <h2>Movies with requests</h2>
 {% if not board %}

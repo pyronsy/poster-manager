@@ -501,10 +501,11 @@ def test_no_warning_when_storage_is_fine(manager):
 
 # ---------- poster requests ----------
 
-def stocked_movie(client, title="Big Movie", one_sheets=2, shelters=1):
+def stocked_movie(client, title="Big Movie", one_sheets=2, shelters=1):          # shelters=None: the movie has no standee at all
     movie_id = add_movie(client, title=title)
     client.post(f"/movies/{movie_id}/variants", data={"name": "Teaser", "kind": "one_sheet", "copies": str(one_sheets)})
-    client.post(f"/movies/{movie_id}/variants", data={"name": "Huge", "kind": "bus_shelter", "copies": str(shelters)})
+    if shelters is not None:
+        client.post(f"/movies/{movie_id}/variants", data={"name": "Huge", "kind": "bus_shelter", "copies": str(shelters)})
     return movie_id
 
 
@@ -558,7 +559,7 @@ def test_asking_twice_is_refused(manager):
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     assert "Already asked" in manager.get(f"/requests/new?movie_id={movie_id}").text
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "nonsense"})
-    assert "Choose one-sheet or bus shelter" in manager.get(f"/requests/new?movie_id={movie_id}").text
+    assert "Choose one-sheet or standee" in manager.get(f"/requests/new?movie_id={movie_id}").text
 
 
 def test_people_past_the_stock_are_marked_short(manager):
@@ -669,7 +670,7 @@ def test_submitting_a_request_returns_to_the_main_request_page(manager):
                             headers={"referer": f"http://testserver/movies/{movie_id}"})
     assert response.status_code == 303 and response.headers["location"] == "/requests"
     page = manager.get("/requests").text
-    assert "Add a new title" in page and 'href="/movies/add"' in page
+    assert 'href="/movies/add"' not in page and "Request this title" in page
 
 
 def test_crew_only_see_their_own_name_in_request_lines(manager):
@@ -705,3 +706,44 @@ def test_requests_are_made_and_managed_only_on_the_request_tabs(manager):
     response = manager.post(f"/requests/{request_id}/design", data={"variant_id": ""},
                             headers={"referer": "http://testserver/requests/active"})
     assert response.headers["location"] == "/requests/active"
+
+
+def test_standees_only_appear_when_the_movie_has_them(manager):
+    movie_id = stocked_movie(manager, shelters=None)
+    assert "Standee posters" not in manager.get(f"/movies/{movie_id}").text
+    assert "Standee posters" not in manager.get(f"/requests/new?movie_id={movie_id}").text
+    other = stocked_movie(manager, title="Second", shelters=1)
+    assert "Standee posters" in manager.get(f"/movies/{other}").text
+    assert "Standee posters" in manager.get(f"/requests/new?movie_id={other}").text
+    assert "Bus shelter" not in manager.get(f"/movies/{other}").text
+
+
+def test_crew_cannot_add_titles_but_can_ask_for_one_not_in_inventory(manager):
+    sign_in_as_crew(manager, "sam")
+    assert manager.get("/movies/add").status_code in (303, 403)
+    assert manager.post("/movies/add", data={"title": "Sneaky"}).status_code in (303, 403)
+    assert "Add a movie" not in manager.get("/").text
+    page = manager.get("/requests").text
+    assert 'action="/requests/title"' in page and 'href="/movies/add"' not in page
+    response = manager.post("/requests/title", data={"title": "  Brand   New Film ", "kind": "bus_shelter"})
+    assert response.headers["location"] == "/requests"
+    own = manager.get("/requests").text
+    assert "Brand New Film, standee" in own and "Not in inventory yet" in own
+    manager.post("/requests/title", data={"title": "brand new film", "kind": "bus_shelter"})
+    assert "Already asked for that title" in manager.get("/requests").text
+    title_request = re.search(r"/requests/title/(\d+)/cancel", own).group(1)
+
+    sign_in_as_boss(manager)
+    assert "Sneaky" not in manager.get("/").text                      # no inventory record was created
+    assert "Brand New Film" not in manager.get("/").text
+    active = manager.get("/requests/active").text
+    assert "Brand New Film" in active and "sam" in active and "/movies/add?q=Brand%20New%20Film" in active
+    manager.post(f"/requests/title/{title_request}/cancel", headers={"referer": "http://testserver/requests/active"})
+    assert "Brand New Film" not in manager.get("/requests/active").text
+
+
+def test_a_title_already_in_inventory_must_be_requested_from_the_list(manager):
+    add_movie(manager, title="Big Movie")
+    sign_in_as_crew(manager, "sam")
+    manager.post("/requests/title", data={"title": "big movie", "kind": "one_sheet"})
+    assert "already in the inventory" in manager.get("/requests").text

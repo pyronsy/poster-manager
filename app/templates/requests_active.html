@@ -46,4 +46,25 @@
 </table>
 <p class="muted">{{ rows|length }} waiting.</p>
 {% endif %}
+
+<h2>Titles not in inventory</h2>
+<p class="muted">Crew asked for these, but the movie isn't in inventory. Add the title to start taking requests for it, or dismiss the request.</p>
+{% if not titles %}
+<p class="empty">No requests for titles outside the inventory.</p>
+{% else %}
+<table>
+  <thead><tr><th>Title</th><th>Poster</th><th>Person</th><th>Priority</th><th>Asked</th><th>Actions</th></tr></thead>
+  <tbody>
+  {% for t in titles %}
+  <tr>
+    <td>{{ t.title }}</td><td>{{ t.kind_label }}</td><td>{{ t.display_name }}</td><td>{{ t.priority }}</td><td>{{ t.created_at[:10] }}</td>
+    <td>
+      <a class="button" href="/movies/add?q={{ t.title|urlencode }}">Add to inventory</a>
+      <form method="post" action="/requests/title/{{ t.id }}/cancel" class="inline"><button>Dismiss</button></form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {% endblock %}

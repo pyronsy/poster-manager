@@ -1,6 +1,6 @@
 """Crew poster requests: who is in line for a poster of a movie, and who comes up short.
 
-Every movie has one line per kind of poster (one-sheets and bus shelters are counted separately).
+Every movie has one line per kind of poster (one-sheets and standees are counted separately).
 The line is ordered by the person's priority (1 comes first, set by a manager), then by who asked first.
 A request names one specific design (a poster variant), or "any design".
 
@@ -12,7 +12,7 @@ finds nothing left is marked short. When a manager hands a poster over, that cop
 from collections import Counter
 
 KINDS = ("one_sheet", "bus_shelter")
-LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Bus shelter"}
+LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
 PRIORITY_RANGE = (1, 9)
 DEFAULT_PRIORITY = 5
 
@@ -88,7 +88,7 @@ def check_design(conn, movie_id: int, kind: str, variant_id):
 
 def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None) -> int:
     if kind not in KINDS:
-        raise RequestError("Choose one-sheet or bus shelter.")
+        raise RequestError("Choose one-sheet or standee.")
     variant_id = check_design(conn, movie_id, kind, variant_id)
     existing = conn.execute(
         "SELECT status FROM poster_requests WHERE movie_id = ? AND user_id = ? AND kind = ? AND status IN ('waiting', 'given')",
@@ -157,10 +157,54 @@ def undo_give(conn, request_id: int) -> bool:
     return restored
 
 
+def add_title_request(conn, user_id: int, title: str, kind: str) -> int:
+    """Ask for a poster of a title that isn't in the inventory. Creates no movie record."""
+    title = " ".join(title.split())
+    if kind not in KINDS:
+        raise RequestError("Choose one-sheet or standee.")
+    if not title:
+        raise RequestError("Enter the title you're looking for.")
+    if len(title) > 200:
+        raise RequestError("That title is too long.")
+    if conn.execute("SELECT 1 FROM movies WHERE title = ? COLLATE NOCASE", (title,)).fetchone():
+        raise RequestError(f"{title} is already in the inventory. Choose it from the movie list instead.")
+    if conn.execute("SELECT 1 FROM title_requests WHERE user_id = ? AND kind = ? AND status = 'waiting' AND title = ? COLLATE NOCASE",
+                    (user_id, kind, title)).fetchone():
+        raise RequestError("Already asked for that title. It's waiting for a manager.")
+    return conn.execute("INSERT INTO title_requests (user_id, title, kind) VALUES (?, ?, ?)", (user_id, title, kind)).lastrowid
+
+
+def get_title_request(conn, request_id: int):
+    row = conn.execute("SELECT t.*, u.display_name FROM title_requests t JOIN users u ON u.id = t.user_id WHERE t.id = ?",
+                       (request_id,)).fetchone()
+    if row is None:
+        raise RequestError("That request no longer exists.")
+    return row
+
+
+def cancel_title_request(conn, request_id: int):
+    row = get_title_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    conn.execute("UPDATE title_requests SET status = 'cancelled', resolved_at = datetime('now') WHERE id = ?", (request_id,))
+    return row
+
+
+def waiting_titles(conn, user_id=None) -> list:
+    where, args = ("AND t.user_id = ?", (user_id,)) if user_id else ("", ())
+    rows = conn.execute(
+        f"""SELECT t.id, t.user_id, t.title, t.kind, t.created_at, u.display_name, u.priority
+            FROM title_requests t JOIN users u ON u.id = t.user_id
+            WHERE t.status = 'waiting' {where} ORDER BY u.priority, t.created_at, t.id""", args).fetchall()
+    return [{**dict(r), "kind_label": LABELS[r["kind"]]} for r in rows]
+
+
 def cancel_waiting_for_user(conn, user_id: int) -> int:
     """Used when someone is deactivated: they shouldn't hold a place in any line."""
-    return conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now') "
-                        "WHERE user_id = ? AND status = 'waiting'", (user_id,)).rowcount
+    titles = conn.execute("UPDATE title_requests SET status = 'cancelled', resolved_at = datetime('now') "
+                          "WHERE user_id = ? AND status = 'waiting'", (user_id,)).rowcount
+    return titles + conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now') "
+                                 "WHERE user_id = ? AND status = 'waiting'", (user_id,)).rowcount
 
 
 def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, r.id") -> list:

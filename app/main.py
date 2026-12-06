@@ -19,7 +19,7 @@ from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
 
 BASE = Path(__file__).parent
-KINDS = {"one_sheet": "One-sheet", "bus_shelter": "Bus shelter"}
+KINDS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
 
 
 @asynccontextmanager
@@ -253,7 +253,7 @@ def inventory(request: Request, user=Depends(require_user)):
 
 
 @app.get("/movies/add")
-def add_movie_form(request: Request, q: str = "", user=Depends(require_user)):
+def add_movie_form(request: Request, q: str = "", user=Depends(require_manager)):
     results, error = [], None
     if q.strip():
         try:
@@ -267,7 +267,7 @@ def add_movie_form(request: Request, q: str = "", user=Depends(require_user)):
 @app.post("/movies/add")
 def add_movie(request: Request, title: str = Form(...), release_date: str = Form(""),
               tmdb_id: str = Form(""), popularity: float = Form(0), poster_path: str = Form(""),
-              user=Depends(require_user)):
+              user=Depends(require_manager)):
     title = title.strip()
     release, problem = clean_date(release_date)
     if not title:
@@ -786,7 +786,10 @@ def requests_page(request: Request, user=Depends(require_user)):
     mine.sort(key=lambda r: (r["status"] != "waiting", r["order"]))
     ordered = sorted(board.values(), key=lambda m: (STATUS_ORDER.index(m["status"]), m["title"].lower()))
     choices = sorted(movies.values(), key=lambda m: m["title"].lower())
-    return render(request, "requests.html", user, mine=mine, board=ordered, choices=choices, people=people)
+    with db() as conn:
+        my_titles = poster_requests.waiting_titles(conn, user["id"])
+    return render(request, "requests.html", user, mine=mine, board=ordered, choices=choices, people=people,
+                  my_titles=my_titles)
 
 
 @app.get("/requests/active")
@@ -808,7 +811,9 @@ def active_requests(request: Request, user=Depends(require_manager)):
                          "options": [v for v in designs if v["copies"] > 0],
                          "pick": entry["gets_variant_id"] or entry["variant_id"]})
     rows.sort(key=lambda r: (r["title"].lower(), r["kind"], r["position"]))
-    return render(request, "requests_active.html", user, rows=rows)
+    with db() as conn:
+        titles = poster_requests.waiting_titles(conn)
+    return render(request, "requests_active.html", user, rows=rows, titles=titles)
 
 
 @app.get("/requests/history")
@@ -864,6 +869,37 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
     flash(request, f"Requested the {poster_requests.LABELS[kind].lower()} poster ({design['name'] if design else 'any design'}) "
                    f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}."))
     return go("/requests")                 # a submitted request returns to the main Request a Poster page
+
+
+@app.post("/requests/title")
+def create_title_request(request: Request, title: str = Form(""), kind: str = Form(""), user=Depends(require_user)):
+    """Ask for a poster of a title that isn't in the inventory (no movie record is created)."""
+    try:
+        with db() as conn:
+            poster_requests.add_title_request(conn, user["id"], title, kind)
+            log(conn, user, "request_title", f"{user['username']}: {' '.join(title.split())} ({poster_requests.LABELS[kind]})")
+    except poster_requests.RequestError as err:
+        flash(request, str(err), "error")
+        return go("/requests")
+    flash(request, f"Asked for the {poster_requests.LABELS[kind].lower()} poster of {' '.join(title.split())}. "
+                   "It isn't in the inventory yet, so a manager will see your request.")
+    return go("/requests")
+
+
+@app.post("/requests/title/{request_id}/cancel")
+def cancel_title_request(request: Request, request_id: int, user=Depends(require_user)):
+    with db() as conn:
+        try:
+            row = poster_requests.get_title_request(conn, request_id)
+            if row["user_id"] != user["id"] and user["role"] != "manager":
+                raise HTTPException(status_code=403, detail="You can only cancel your own requests.")
+            poster_requests.cancel_title_request(conn, request_id)
+            log(conn, user, "cancel_title_request", f"{row['display_name']}: {row['title']}")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(request_destination(request))
+    flash(request, "Request removed.")
+    return go(request_destination(request))
 
 
 @app.post("/requests/{request_id}/design")

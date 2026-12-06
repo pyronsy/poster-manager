@@ -16,7 +16,7 @@
 
 <div class="page-head">
   <h1>Inventory</h1>
-  <a class="button primary" href="/movies/add">Add a movie</a>
+  {% if user.role == 'manager' %}<a class="button primary" href="/movies/add">Add a movie</a>{% endif %}
 </div>
 
 {% if not tmdb_ready and user.role == 'manager' %}

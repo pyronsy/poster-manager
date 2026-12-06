@@ -243,3 +243,20 @@ def test_listings_for_active_history_and_former_crew():
         pr.cancel_waiting_for_user(conn, 3)
         former = pr.listing(conn, ("waiting", "given", "cancelled"), user_active=False)
         assert [(r["id"], r["status"]) for r in former] == [(gone, "cancelled")]
+
+
+def test_title_requests_need_no_movie_and_leave_with_the_person():
+    with fresh_db() as conn:
+        pr.add_title_request(conn, 1, "  Some  New Film ", "one_sheet")
+        assert conn.execute("SELECT COUNT(*) FROM movies").fetchone()[0] == 1          # still only Big Movie
+        assert [(r["title"], r["kind_label"]) for r in pr.waiting_titles(conn)] == [("Some New Film", "One-sheet")]
+        expect_error(lambda: pr.add_title_request(conn, 1, "some new film", "one_sheet"), "Already asked")
+        expect_error(lambda: pr.add_title_request(conn, 2, "big movie", "one_sheet"), "already in the inventory")
+        expect_error(lambda: pr.add_title_request(conn, 2, "   ", "one_sheet"), "Enter the title")
+        expect_error(lambda: pr.add_title_request(conn, 2, "X", "poster"), "Choose")
+        pr.add_title_request(conn, 2, "Some New Film", "bus_shelter")               # another person or kind is fine
+        assert pr.cancel_waiting_for_user(conn, 1) == 1
+        assert [r["display_name"] for r in pr.waiting_titles(conn)] == ["Bo"]
+        request_id = pr.waiting_titles(conn)[0]["id"]
+        pr.cancel_title_request(conn, request_id)
+        expect_error(lambda: pr.cancel_title_request(conn, request_id), "isn't waiting")

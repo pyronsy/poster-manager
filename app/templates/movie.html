@@ -66,7 +66,7 @@
 
 <h2 id="requests">Active requests</h2>
 <p class="muted">Who is waiting for this movie's posters. To ask for one, use <a href="/requests/new?movie_id={{ movie.id }}">Request a Poster</a>.</p>
-{% for q in request_lines %}
+{% for q in request_lines if q.designs or q.waiting or q.given %}
 <section class="queue">
   <h3>{{ q.label }} posters <span class="muted">{{ q.stock }} in stock</span></h3>
   {% if q.waiting %}

@@ -96,3 +96,15 @@ CREATE TABLE IF NOT EXISTS poster_requests (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_request
   ON poster_requests (movie_id, user_id, kind) WHERE status IN ('waiting', 'given');
+
+-- A crew member asking for a poster of a title that is not in the inventory. No movie record is created;
+-- a manager sees these on the Active requests page and can dismiss them or add the title to inventory.
+CREATE TABLE IF NOT EXISTS title_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'cancelled')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+);
