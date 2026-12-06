@@ -644,3 +644,21 @@ def test_requests_page_lists_movies_with_requests_most_urgent_first(manager):
     page = manager.get("/requests").text
     board = page[page.index("Movies with requests"):]
     assert board.index("Pull Now Movie") < board.index("Showing Movie")
+
+
+def test_request_tabs_and_who_can_see_them(manager):
+    movie_id = stocked_movie(manager)
+    ann = make_crew(manager, "ann", "Ann")
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    nav = manager.get("/requests").text
+    for label in ("Request a Poster", "Active requests", "Request History", "Former crew"):
+        assert label in nav
+    assert "Boss" in manager.get("/requests/active").text
+    assert manager.get("/requests/history").status_code == 200
+    assert manager.get("/requests/former-crew").status_code == 200
+    first_sign_in(manager, "ann", ann)
+    page = manager.get("/requests").text
+    assert "Request a Poster" in page and "Active requests" not in page and "Former crew" not in page
+    assert manager.get("/requests/active").status_code in (303, 403)
+    assert manager.get("/requests/former-crew").status_code in (303, 403)
+    assert manager.get("/requests/history").status_code == 200

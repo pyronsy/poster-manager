@@ -161,3 +161,24 @@ def cancel_waiting_for_user(conn, user_id: int) -> int:
     """Used when someone is deactivated: they shouldn't hold a place in any line."""
     return conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now') "
                         "WHERE user_id = ? AND status = 'waiting'", (user_id,)).rowcount
+
+
+def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, r.id") -> list:
+    """Flat list of requests (with person, movie and design names) for the manager and history pages."""
+    marks = ",".join("?" for _ in statuses)
+    where = f"r.status IN ({marks})"
+    args = list(statuses)
+    if user_active is not None:
+        where += " AND u.active = ?"
+        args.append(1 if user_active else 0)
+    rows = conn.execute(
+        f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at,
+                   u.display_name, u.priority, u.active, m.title,
+                   asked.name AS design_name, given.name AS given_name
+            FROM poster_requests r
+            JOIN users u ON u.id = r.user_id
+            JOIN movies m ON m.id = r.movie_id
+            LEFT JOIN poster_variants asked ON asked.id = r.variant_id
+            LEFT JOIN poster_variants given ON given.id = r.given_variant_id
+            WHERE {where} ORDER BY {order}""", args).fetchall()
+    return [{**dict(r), "kind_label": LABELS[r["kind"]]} for r in rows]

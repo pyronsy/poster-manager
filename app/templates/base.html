@@ -14,10 +14,13 @@
   <nav>
     <a href="/">Inventory</a>
     <a href="/layout">Layout</a>
-    <a href="/requests">Requests</a>
+    <a href="/requests">Request a Poster</a>
+    {% if user.role == 'manager' %}<a href="/requests/active">Active requests</a>{% endif %}
+    <a href="/requests/history">Request History</a>
     <a href="/ratings">Case ratings</a>
     {% if user.role == 'manager' %}
     <a href="/users">Crew</a>
+    <a href="/requests/former-crew">Former crew</a>
     <a href="/activity">Activity</a>
     <a href="/settings">Settings</a>
     {% endif %}

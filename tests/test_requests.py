@@ -227,3 +227,19 @@ def test_per_design_stock_is_reported():
     with fresh_db() as conn:
         queue = pr.queues_for(conn, 1)[(1, "one_sheet")]
         assert queue["stocks"] == {1: 3, 2: 0} and queue["stock"] == 3
+
+
+def test_listings_for_active_history_and_former_crew():
+    with fresh_db() as conn:
+        waiting = pr.add_request(conn, 1, 1, "one_sheet", 1)
+        given = pr.add_request(conn, 1, 2, "one_sheet")
+        pr.give(conn, given, 1)
+        gone = pr.add_request(conn, 1, 3, "bus_shelter")
+        cancelled = pr.add_request(conn, 1, 2, "bus_shelter")
+        pr.cancel(conn, cancelled)
+        assert [r["id"] for r in pr.listing(conn, ("waiting",))] == [waiting, gone]
+        assert [(r["display_name"], r["given_name"]) for r in pr.listing(conn, ("given",))] == [("Bo", "Teaser")]
+        conn.execute("UPDATE users SET active = 0 WHERE id = 3")
+        pr.cancel_waiting_for_user(conn, 3)
+        former = pr.listing(conn, ("waiting", "given", "cancelled"), user_active=False)
+        assert [(r["id"], r["status"]) for r in former] == [(gone, "cancelled")]

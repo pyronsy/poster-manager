@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Former crew{% endblock %}
+{% block content %}
+<h1>Former crew</h1>
+<p class="muted">Deactivated profiles and everything they asked for. Reactivate someone from the Crew page.</p>
+{% if not people %}
+<p class="empty">Nobody has been deactivated.</p>
+{% endif %}
+{% for p in people %}
+<section class="queue">
+  <h2>{{ p.display_name }} <span class="muted">{{ p.username }}, {{ p.role }}</span></h2>
+  {% if not p.requests %}
+  <p class="empty">No requests on record.</p>
+  {% else %}
+  <table>
+    <thead><tr><th>Asked</th><th>Movie</th><th>Poster</th><th>Design</th><th>Outcome</th></tr></thead>
+    <tbody>
+    {% for r in p.requests %}
+    <tr>
+      <td>{{ r.created_at[:10] }}</td>
+      <td><a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a></td>
+      <td>{{ r.kind_label }}</td>
+      <td>{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
+      <td>{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

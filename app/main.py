@@ -780,6 +780,31 @@ def requests_page(request: Request, user=Depends(require_user)):
     return render(request, "requests.html", user, mine=mine, board=ordered, choices=choices, people=people)
 
 
+@app.get("/requests/active")
+def active_requests(request: Request, user=Depends(require_manager)):
+    with db() as conn:
+        rows = poster_requests.listing(conn, ("waiting",), order="m.title COLLATE NOCASE, r.kind, u.priority, r.created_at, r.id")
+    return render(request, "requests_active.html", user, rows=rows)
+
+
+@app.get("/requests/history")
+def request_history(request: Request, user=Depends(require_user)):
+    with db() as conn:
+        rows = poster_requests.listing(conn, ("given",), order="r.resolved_at DESC, r.id DESC")
+    return render(request, "requests_history.html", user, rows=rows)
+
+
+@app.get("/requests/former-crew")
+def former_crew(request: Request, user=Depends(require_manager)):
+    with db() as conn:
+        people = [dict(r) for r in conn.execute(
+            "SELECT id, display_name, username, role FROM users WHERE active = 0 ORDER BY display_name COLLATE NOCASE")]
+        rows = poster_requests.listing(conn, ("waiting", "given", "cancelled"), user_active=False, order="r.created_at DESC, r.id DESC")
+    for person in people:
+        person["requests"] = [r for r in rows if r["user_id"] == person["id"]]
+    return render(request, "former_crew.html", user, people=people)
+
+
 @app.get("/requests/new")
 def new_request(movie_id: int = 0, user=Depends(require_user)):
     """The 'Ask for a poster' box on the Requests page: go to that movie's page, where the designs are shown."""

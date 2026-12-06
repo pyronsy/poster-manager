@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Active requests{% endblock %}
+{% block content %}
+<h1>Active requests</h1>
+<p class="muted">Every poster request still waiting to be given, grouped by movie. Open a movie to hand posters over.</p>
+{% if not rows %}
+<p class="empty">No requests are waiting.</p>
+{% else %}
+<table>
+  <thead><tr><th>Movie</th><th>Poster</th><th>Design</th><th>Person</th><th>Priority</th><th>Asked</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td><a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a></td>
+    <td>{{ r.kind_label }}</td>
+    <td>{{ r.design_name or 'Any design' }}</td>
+    <td>{{ r.display_name }}</td>
+    <td>{{ r.priority }}</td>
+    <td>{{ r.created_at[:10] }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted">{{ rows|length }} waiting.</p>
+{% endif %}
+{% endblock %}

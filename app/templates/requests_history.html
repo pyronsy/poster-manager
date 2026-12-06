@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Request History{% endblock %}
+{% block content %}
+<h1>Request History</h1>
+<p class="muted">Every poster that has been given out, newest first.</p>
+{% if not rows %}
+<p class="empty">No posters have been given yet.</p>
+{% else %}
+<table>
+  <thead><tr><th>Given</th><th>Movie</th><th>Poster</th><th>Design given</th><th>Person</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{{ (r.resolved_at or '')[:10] }}</td>
+    <td><a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a></td>
+    <td>{{ r.kind_label }}</td>
+    <td>{{ r.given_name or 'Design since removed' }}</td>
+    <td>{{ r.display_name }}{% if not r.active %} <span class="pill off">Former crew</span>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
