@@ -68,7 +68,7 @@ def render(request: Request, name: str, user=None, status_code: int = 200, **con
     context["user"] = user
     context["flash"] = request.session.pop("flash", None)
     context["kinds"] = KINDS
-    context["storage_warning"] = storage.warning() if user is not None and user["role"] == "manager" else None
+    context["storage_warning"] = storage.warning() if user is not None and user["is_manager"] else None
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -107,13 +107,22 @@ def require_user(request: Request):
         if user:
             if user["must_change_password"] and request.url.path != "/password":
                 raise HTTPException(status_code=303, headers={"Location": "/password"})
-            return user
+            person = dict(user)
+            person["is_admin"] = person["role"] == "admin"
+            person["is_manager"] = person["role"] in ("admin", "manager")     # admins can do everything managers can
+            return person
     raise HTTPException(status_code=303, headers={"Location": "/login"})
 
 
 def require_manager(user=Depends(require_user)):
-    if user["role"] != "manager":
+    if not user["is_manager"]:
         raise HTTPException(status_code=403, detail="Only managers can do that.")
+    return user
+
+
+def require_admin(user=Depends(require_user)):
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Only admins can do that.")
     return user
 
 
@@ -169,11 +178,11 @@ def setup_submit(request: Request, username: str = Form(...), display_name: str 
                       display_name=display_name)
     with db() as conn:
         cur = conn.execute(
-            "INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'manager', ?)",
+            "INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'admin', ?)",
             (username, display_name.strip() or username, hash_password(password)),
         )
         new_user = {"id": cur.lastrowid, "username": username}
-        log(conn, new_user, "setup", "First manager account created")
+        log(conn, new_user, "setup", "First admin account created")
     request.session.clear()
     request.session["uid"] = new_user["id"]
     return go("/setup/tmdb")
@@ -207,6 +216,45 @@ def logout(request: Request):
 @app.get("/password")
 def password_form(request: Request, user=Depends(require_user)):
     return render(request, "password.html", user, forced=bool(user["must_change_password"]))
+
+
+def _profile_page(request, user, status_code=200, error=None):
+    with db() as conn:
+        requests_ = poster_requests.listing(conn, ("waiting", "given", "cancelled"), order="r.created_at DESC, r.id DESC",
+                                            user_id=user["id"])
+        titles = [dict(r) for r in conn.execute(
+            "SELECT title, kind, status, created_at, resolved_at FROM title_requests WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+            (user["id"],))]
+        for t in titles:
+            t["kind_label"] = poster_requests.LABELS[t["kind"]]
+        activity_ = [dict(r) for r in conn.execute(
+            "SELECT created_at, action, detail FROM audit_log WHERE user_id = ? ORDER BY id DESC LIMIT 100", (user["id"],))]
+    return render(request, "profile.html", user, status_code=status_code, error=error,
+                  requests_=requests_, titles=titles, activity_=activity_)
+
+
+@app.get("/profile")
+def profile(request: Request, user=Depends(require_user)):
+    return _profile_page(request, user)
+
+
+@app.post("/profile/password")
+def profile_password(request: Request, current: str = Form(...), new: str = Form(...),
+                     confirm: str = Form(...), user=Depends(require_user)):
+    if not verify_password(current, user["password_hash"]):
+        problem = "The current password isn't right."
+    elif new != confirm:
+        problem = "The two new passwords don't match."
+    else:
+        problem = password_problem(new)
+    if problem:
+        return _profile_page(request, user, status_code=400, error=problem)
+    with db() as conn:
+        conn.execute("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+                     (hash_password(new), user["id"]))
+        log(conn, user, "change_password")
+    flash(request, "Password changed.")
+    return go("/profile")
 
 
 @app.post("/password")
@@ -382,7 +430,7 @@ def apply_variant_image(user, variant_id: int, image):
 def add_variant(request: Request, movie_id: int, name: str = Form(...), kind: str = Form("one_sheet"),
                 copies: int = Form(0), image_url: str = Form(""), user=Depends(require_user)):
     name = name.strip()
-    image, problem = clean_image_url(image_url) if user["role"] == "manager" else (None, None)
+    image, problem = clean_image_url(image_url) if user["is_manager"] else (None, None)
     if not name or kind not in KINDS:
         problem = "Give the variant a name (for example, Teaser or Final one-sheet)."
     if problem:
@@ -482,7 +530,7 @@ def delete_variant(variant_id: int, user=Depends(require_manager)):
     return go(f"/movies/{movie_id}")
 
 
-# ---------- setup wizard step 2 and Settings (managers only) ----------
+# ---------- setup wizard step 2 and Settings (admins only) ----------
 
 def apply_tmdb_key(user, key: str, skip_test: bool):
     """Test the key with TMDB, then save it. Returns (problem message or None, tmdb_unreachable)."""
@@ -504,13 +552,13 @@ def apply_tmdb_key(user, key: str, skip_test: bool):
 
 
 @app.get("/setup/tmdb")
-def setup_tmdb_form(request: Request, user=Depends(require_manager)):
+def setup_tmdb_form(request: Request, user=Depends(require_admin)):
     return render(request, "setup_tmdb.html", user)
 
 
 @app.post("/setup/tmdb")
 def setup_tmdb_submit(request: Request, api_key: str = Form(""), skip_test: str = Form(""),
-                      user=Depends(require_manager)):
+                      user=Depends(require_admin)):
     problem, unreachable = apply_tmdb_key(user, api_key, bool(skip_test))
     if problem:
         return render(request, "setup_tmdb.html", user, status_code=400, error=problem, unreachable=unreachable)
@@ -519,7 +567,7 @@ def setup_tmdb_submit(request: Request, api_key: str = Form(""), skip_test: str 
 
 
 @app.post("/setup/tmdb/skip")
-def setup_tmdb_skip(request: Request, user=Depends(require_manager)):
+def setup_tmdb_skip(request: Request, user=Depends(require_admin)):
     flash(request, "Skipped movie search for now. You can still type movies in, or add the key later in Settings.")
     return go("/setup/cases")
 
@@ -535,13 +583,13 @@ def settings_context() -> dict:
 
 
 @app.get("/settings")
-def settings_page(request: Request, user=Depends(require_manager)):
+def settings_page(request: Request, user=Depends(require_admin)):
     return render(request, "settings.html", user, **settings_context())
 
 
 @app.post("/settings/tmdb")
 def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str = Form(""),
-                       user=Depends(require_manager)):
+                       user=Depends(require_admin)):
     problem, unreachable = apply_tmdb_key(user, api_key, bool(skip_test))
     if problem:
         return render(request, "settings.html", user, status_code=400, error=problem, unreachable=unreachable,
@@ -551,7 +599,7 @@ def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str
 
 
 @app.post("/settings/tmdb/remove")
-def settings_tmdb_remove(request: Request, user=Depends(require_manager)):
+def settings_tmdb_remove(request: Request, user=Depends(require_admin)):
     try:
         config.save(tmdb_api_key="")
     except config.ConfigError as err:
@@ -565,7 +613,7 @@ def settings_tmdb_remove(request: Request, user=Depends(require_manager)):
 
 @app.post("/settings/cases/{area}")
 def settings_cases_save(request: Request, area: str, area_name: str = Form(""), count: int = Form(...),
-                        nickname: list[str] = Form(default=[]), user=Depends(require_manager)):
+                        nickname: list[str] = Form(default=[]), user=Depends(require_admin)):
     if area not in cases.AREAS:
         raise HTTPException(status_code=404, detail="Unknown area.")
     if not 0 <= count <= cases.MAX_CASES:
@@ -585,7 +633,7 @@ def settings_cases_save(request: Request, area: str, area_name: str = Form(""), 
 @app.post("/settings/tuning")
 def settings_tuning_save(request: Request, upcoming_days: int = Form(...), leaving_soon_days: int = Form(...),
                          anticipation_decay_days: int = Form(...), max_cases_per_title: int = Form(...),
-                         default_stars: float = Form(...), user=Depends(require_manager)):
+                         default_stars: float = Form(...), user=Depends(require_admin)):
     values = {"upcoming_days": upcoming_days, "leaving_soon_days": leaving_soon_days,
               "anticipation_decay_days": anticipation_decay_days, "max_cases_per_title": max_cases_per_title,
               "default_stars": default_stars}
@@ -605,7 +653,7 @@ def settings_tuning_save(request: Request, upcoming_days: int = Form(...), leavi
 
 
 @app.get("/setup/cases")
-def setup_cases_form(request: Request, user=Depends(require_manager)):
+def setup_cases_form(request: Request, user=Depends(require_admin)):
     with db() as conn:
         areas = cases.overview(conn, prefill_defaults=True)
     return render(request, "setup_cases.html", user, areas=areas)
@@ -614,7 +662,7 @@ def setup_cases_form(request: Request, user=Depends(require_manager)):
 @app.post("/setup/cases")
 def setup_cases_submit(request: Request, inside_name: str = Form(""), inside_count: int = Form(...),
                        outdoor_name: str = Form(""), outdoor_count: int = Form(...),
-                       user=Depends(require_manager)):
+                       user=Depends(require_admin)):
     wanted = {"inside": (inside_name, inside_count), "outdoor": (outdoor_name, outdoor_count)}
     if any(not 0 <= count <= cases.MAX_CASES for _, count in wanted.values()):
         flash(request, f"Use a number of cases from 0 to {cases.MAX_CASES}.", "error")
@@ -632,7 +680,7 @@ def setup_cases_submit(request: Request, inside_name: str = Form(""), inside_cou
 
 
 @app.post("/setup/cases/skip")
-def setup_cases_skip(request: Request, user=Depends(require_manager)):
+def setup_cases_skip(request: Request, user=Depends(require_admin)):
     flash(request, "Setup is finished. You can set up your poster cases any time in Settings.")
     return go("/")
 
@@ -847,14 +895,14 @@ def new_request(request: Request, movie_id: int = 0, user=Depends(require_user))
         movie = get_movie(conn, movie_id)
         lines = request_lines_for(conn, movie_id, user)
         people = [dict(r) for r in conn.execute(
-            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")] if user["role"] == "manager" else None
+            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")] if user["is_manager"] else None
     return render(request, "request_new.html", user, movie=movie, request_lines=lines, people=people)
 
 
 @app.post("/requests")
 def create_request(request: Request, movie_id: int = Form(...), kind: str = Form(...), variant_id: str = Form(""),
                    for_user: str = Form(""), user=Depends(require_user)):
-    target_id = int(for_user) if user["role"] == "manager" and for_user.strip().isdigit() else user["id"]
+    target_id = int(for_user) if user["is_manager"] and for_user.strip().isdigit() else user["id"]
     design_id = int(variant_id) if variant_id.strip().isdigit() else None
     destination = f"/requests/new?movie_id={movie_id}"        # a failed request stays on the design page
     try:
@@ -912,7 +960,7 @@ def cancel_title_request(request: Request, request_id: int, user=Depends(require
     with db() as conn:
         try:
             row = poster_requests.get_title_request(conn, request_id)
-            if row["user_id"] != user["id"] and user["role"] != "manager":
+            if row["user_id"] != user["id"] and not user["is_manager"]:
                 raise HTTPException(status_code=403, detail="You can only cancel your own requests.")
             poster_requests.cancel_title_request(conn, request_id)
             log(conn, user, "cancel_title_request", f"{row['display_name']}: {row['title']}")
@@ -930,7 +978,7 @@ def change_request_design(request: Request, request_id: int, variant_id: str = F
         destination = request_destination(request)
         try:
             row = poster_requests.get_request(conn, request_id)
-            if row["user_id"] != user["id"] and user["role"] != "manager":
+            if row["user_id"] != user["id"] and not user["is_manager"]:
                 raise HTTPException(status_code=403, detail="You can only change your own requests.")
             poster_requests.set_design(conn, request_id, design_id)
             log(conn, user, "change_request_design", f"{row['display_name']}: {row['title']} ({poster_requests.LABELS[row['kind']]})")
@@ -957,7 +1005,7 @@ def cancel_request(request: Request, request_id: int, user=Depends(require_user)
         destination = request_destination(request)
         try:
             row = poster_requests.get_request(conn, request_id)
-            if row["user_id"] != user["id"] and user["role"] != "manager":
+            if row["user_id"] != user["id"] and not user["is_manager"]:
                 raise HTTPException(status_code=403, detail="You can only cancel your own requests.")
             poster_requests.cancel(conn, request_id)
             log(conn, user, "cancel_request", f"{row['display_name']}: {row['title']} ({poster_requests.LABELS[row['kind']]})")
@@ -1030,7 +1078,10 @@ def create_user(request: Request, username: str = Form(...), display_name: str =
     if not re.fullmatch(r"[A-Za-z0-9._-]{2,32}", username):
         flash(request, "Usernames are 2 to 32 letters, numbers, dots, dashes or underscores.", "error")
         return go("/users")
-    role = role if role in ("manager", "crew") else "crew"
+    role = role if role in ("admin", "manager", "crew") else "crew"
+    if role != "crew" and not user["is_admin"]:
+        flash(request, "Only an admin can create managers or admins.", "error")
+        return go("/users")
     temp = new_temp_password()
     try:
         with db() as conn:
@@ -1054,9 +1105,11 @@ def reset_password(request: Request, user_id: int, user=Depends(require_manager)
         return go("/users")
     temp = new_temp_password()
     with db() as conn:
-        target = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        target = conn.execute("SELECT username, role FROM users WHERE id = ?", (user_id,)).fetchone()
         if target is None:
             raise HTTPException(status_code=404, detail="User not found.")
+        if target["role"] != "crew" and not user["is_admin"]:
+            raise HTTPException(status_code=403, detail="Only an admin can change a manager or admin account.")
         conn.execute("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?",
                      (hash_password(temp), user_id))
         log(conn, user, "reset_password", target["username"])
@@ -1070,15 +1123,35 @@ def toggle_active(request: Request, user_id: int, user=Depends(require_manager))
         flash(request, "You can't deactivate your own account.", "error")
         return go("/users")
     with db() as conn:
-        target = conn.execute("SELECT username, active FROM users WHERE id = ?", (user_id,)).fetchone()
+        target = conn.execute("SELECT username, active, role FROM users WHERE id = ?", (user_id,)).fetchone()
         if target is None:
             raise HTTPException(status_code=404, detail="User not found.")
+        if target["role"] != "crew" and not user["is_admin"]:
+            raise HTTPException(status_code=403, detail="Only an admin can change a manager or admin account.")
         conn.execute("UPDATE users SET active = 1 - active WHERE id = ?", (user_id,))
         log(conn, user, "reactivate_user" if not target["active"] else "deactivate_user", target["username"])
         if target["active"]:                       # being deactivated: leave every poster line
             dropped = poster_requests.cancel_waiting_for_user(conn, user_id)
             if dropped:
                 log(conn, user, "cancel_requests", f"{target['username']}: {dropped} waiting requests removed")
+    return go("/users")
+
+
+@app.post("/users/{user_id}/role")
+def change_role(request: Request, user_id: int, role: str = Form(...), user=Depends(require_admin)):
+    if user_id == user["id"]:
+        flash(request, "You can't change your own role.", "error")
+        return go("/users")
+    if role not in ("admin", "manager", "crew"):
+        flash(request, "Choose admin, manager or crew.", "error")
+        return go("/users")
+    with db() as conn:
+        target = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+        log(conn, user, "change_role", f"{target['username']}: {role}")
+    flash(request, f"{target['username']} is now {role}.")
     return go("/users")
 
 

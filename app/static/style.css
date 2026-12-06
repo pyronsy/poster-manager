@@ -176,3 +176,5 @@ form.inline select { width: auto; }
 .wants { display: inline-flex; align-items: center; margin-right: 0.5rem; }
 details.inline-details { display: inline-block; }
 details.inline-details summary { cursor: pointer; color: var(--accent); min-height: 2.75rem; display: inline-flex; align-items: center; }
+
+.profile-link { margin-left: auto; font-weight: 600; white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; }

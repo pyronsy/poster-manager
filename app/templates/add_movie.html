@@ -8,7 +8,7 @@
   <button class="primary">Search</button>
 </form>
 
-{% if not tmdb_ready and user.role == 'manager' %}<p><a href="/settings">Add your TMDB key in Settings</a> to turn on search.</p>{% endif %}
+{% if not tmdb_ready and user.is_admin %}<p><a href="/settings">Add your TMDB key in Settings</a> to turn on search.</p>{% endif %}
 
 {% if searched and not results and not error %}<p class="empty">No matches for “{{ q }}”. Try fewer words, or type it in below.</p>{% endif %}
 

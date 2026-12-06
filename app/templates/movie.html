@@ -39,7 +39,7 @@
       <label>Set count <input type="number" name="copies" min="0" value="{{ v.copies }}"></label>
       <button>Save count</button>
     </form>
-    {% if user.role == 'manager' %}
+    {% if user.is_manager %}
     <form method="post" action="/variants/{{ v.id }}/image" class="fields">
       <label>Image link <input type="url" name="image_url" value="{{ v.image_url or '' }}" placeholder="https://..." maxlength="500"></label>
       <button>{% if v.image_url %}Save link{% else %}Add image{% endif %}</button>
@@ -55,7 +55,7 @@
     <form method="post" action="/variants/{{ v.id }}/rotation">
       <button>{% if v.in_rotation %}Leave out of case rotation{% else %}Put back in case rotation{% endif %}</button>
     </form>
-    {% if user.role == 'manager' %}
+    {% if user.is_manager %}
     <form method="post" action="/variants/{{ v.id }}/delete" onsubmit="return confirm('Delete this variant and its count?')">
       <button class="danger">Delete variant</button>
     </form>
@@ -73,7 +73,7 @@
   <ol class="queue-list">
     {% for r in q.waiting %}
     <li>
-      <span class="who">{% if r.user_id == user.id %}{{ r.display_name }} (you){% elif user.role == 'manager' %}{{ r.display_name }}{% else %}Another crew member{% endif %}</span>
+      <span class="who">{% if r.user_id == user.id %}{{ r.display_name }} (you){% elif user.is_manager %}{{ r.display_name }}{% else %}Another crew member{% endif %}</span>
       <span class="wants">
         {% if r.design %}
           {% set src = image_src(r.design, movie) %}
@@ -96,7 +96,7 @@
     <summary>Already given ({{ q.given|length }})</summary>
     <ul class="plain">
       {% for r in q.given %}
-      <li>{% if user.role == 'manager' or r.user_id == user.id %}{{ r.display_name }}{% else %}Another crew member{% endif %}{% if r.given_design %}, {{ r.given_design.name }}{% endif %}, {{ (r.resolved_at or '')[:10] }}</li>
+      <li>{% if user.is_manager or r.user_id == user.id %}{{ r.display_name }}{% else %}Another crew member{% endif %}{% if r.given_design %}, {{ r.given_design.name }}{% endif %}, {{ (r.resolved_at or '')[:10] }}</li>
       {% endfor %}
     </ul>
   </details>
@@ -111,11 +111,11 @@
     <select name="kind">{% for key, label in kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
   </label>
   <label>Copies <input type="number" name="copies" min="0" value="0"></label>
-  {% if user.role == 'manager' %}<label>Image link (optional) <input type="url" name="image_url" placeholder="https://..." maxlength="500"></label>{% endif %}
+  {% if user.is_manager %}<label>Image link (optional) <input type="url" name="image_url" placeholder="https://..." maxlength="500"></label>{% endif %}
   <button class="primary">Add variant</button>
 </form>
 
-{% if user.role == 'manager' %}
+{% if user.is_manager %}
 <h2>Remove this movie</h2>
 <form method="post" action="/movies/{{ movie.id }}/delete" onsubmit="return confirm('Delete this movie and all its variants?')">
   <button class="danger">Delete movie</button>

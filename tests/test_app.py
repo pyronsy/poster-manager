@@ -762,3 +762,62 @@ def test_adding_a_title_connects_the_crews_earlier_requests(manager):
     sign_in_as(manager, "sam")
     own = manager.get("/requests").text
     assert "Future Film" in own and "any design" in own and "Not in inventory yet" not in own
+
+
+def test_profile_page_has_history_password_and_own_activity(manager):
+    movie_id = stocked_movie(manager)
+    ann = make_crew(manager, "ann", "Ann")
+    bo = make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    manager.post("/requests/title", data={"title": "Elsewhere Film", "kind": "one_sheet"})
+    page = manager.get("/requests").text
+    assert 'href="/profile"' in page and "Sign out" not in page and 'href="/password"' not in page
+    profile = manager.get("/profile").text
+    assert "Big Movie" in profile and "Elsewhere Film" in profile and "Request history" in profile
+    assert "Request poster" in profile and "Sign out" in profile and "Change password" in profile
+    assert "/cancel" not in profile                                        # read-only
+
+    bad = manager.post("/profile/password", data={"current": "wrong", "new": "another-pass1", "confirm": "another-pass1"})
+    assert bad.status_code == 400 and "current password isn't right" in bad.text
+    assert manager.post("/profile/password", data={"current": "my-own-pass", "new": "another-pass1",
+                                                   "confirm": "another-pass1"}).headers["location"] == "/profile"
+    sign_in_as(manager, "ann", "another-pass1")
+    assert manager.get("/profile").status_code == 200
+
+    first_sign_in(manager, "bo", bo)                                       # someone else's activity stays private
+    other = manager.get("/profile").text
+    assert "Big Movie" not in other and "Elsewhere Film" not in other and "Request poster" not in other
+
+
+def make_manager(client, username, name):
+    """Create a manager (as the signed-in admin) and return their temporary password."""
+    client.post("/users", data={"username": username, "display_name": name, "role": "manager"})
+    return re.search(r"Temporary password: (\w+)", client.get("/users").text).group(1)
+
+
+def test_settings_are_for_admins_only_and_managers_cannot_touch_admin_accounts(manager):
+    admin_id = 1                                                        # the first account made by the setup page
+    assert manager.get("/settings").status_code == 200
+    assert 'href="/settings"' in manager.get("/requests").text
+    temp = make_manager(manager, "lead", "Lead")
+    first_sign_in(manager, "lead", temp)
+
+    nav = manager.get("/requests").text
+    assert 'href="/settings"' not in nav and 'href="/users"' in nav and 'href="/layout"' in nav     # still a manager
+    assert manager.get("/settings").status_code == 403
+    assert manager.post("/settings/tuning", data={}).status_code in (403, 422)
+    assert manager.get("/layout").status_code == 200
+
+    assert "Admin only" in manager.get("/users").text                   # the admin's row has no reset or deactivate buttons
+    assert manager.post(f"/users/{admin_id}/reset").status_code == 403
+    assert manager.post(f"/users/{admin_id}/active").status_code == 403
+    assert manager.post(f"/users/{admin_id}/role", data={"role": "crew"}).status_code == 403
+    manager.post("/users", data={"username": "sneaky", "display_name": "Sneaky", "role": "admin"})
+    assert "Only an admin can create managers or admins" in manager.get("/users").text
+
+    sign_in_as_boss(manager)
+    assert manager.post("/users/2/role", data={"role": "crew"}).status_code == 303          # an admin can change roles
+    assert manager.post(f"/users/{admin_id}/role", data={"role": "crew"}).status_code == 303
+    assert "can't change your own role" in manager.get("/users").text
+    assert manager.get("/settings").status_code == 200                  # and is still an admin

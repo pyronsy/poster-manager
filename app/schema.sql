@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   display_name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK (role IN ('manager', 'crew')),
+  role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'crew')),
   password_hash TEXT NOT NULL,
   must_change_password INTEGER NOT NULL DEFAULT 0,
   priority INTEGER NOT NULL DEFAULT 5,   -- place in poster request lines: 1 is first, 9 is last

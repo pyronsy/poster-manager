@@ -38,6 +38,28 @@ def db():
         conn.close()
 
 
+def upgrade_roles(conn) -> None:
+    """Older databases only allow the roles manager and crew. Allow admin too, and make the first manager the admin."""
+    import re
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").fetchone()
+    pattern = r"role\s+IN\s*\(\s*'manager'\s*,\s*'crew'\s*\)"
+    if row and re.search(pattern, row["sql"]):
+        ddl = re.sub(pattern, "role IN ('admin', 'manager', 'crew')", row["sql"], count=1)
+        ddl = re.sub(r"CREATE TABLE\s+(IF NOT EXISTS\s+)?\"?users\"?", "CREATE TABLE users_new", ddl, count=1, flags=re.I)
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")            # standard SQLite table rebuild: other tables keep pointing at "users"
+        try:
+            conn.executescript(f"BEGIN; {ddl}; INSERT INTO users_new SELECT * FROM users; DROP TABLE users; "
+                               "ALTER TABLE users_new RENAME TO users; COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK") if conn.in_transaction else None
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+    if not conn.execute("SELECT 1 FROM users WHERE role = 'admin'").fetchone():
+        conn.execute("UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users WHERE role = 'manager')")
+
+
 def init_db() -> None:
     with db() as conn:
         conn.executescript(SCHEMA.read_text())
@@ -50,6 +72,7 @@ def init_db() -> None:
         for column, kind in (("tmdb_id", "INTEGER"), ("release_date", "TEXT"), ("poster_path", "TEXT")):
             if column not in title_columns:
                 conn.execute(f"ALTER TABLE title_requests ADD COLUMN {column} {kind}")
+        upgrade_roles(conn)
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if "priority" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN priority INTEGER NOT NULL DEFAULT 5")

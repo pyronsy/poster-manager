@@ -9,7 +9,16 @@
   <tr class="{% if not p.active %}inactive{% endif %}">
     <td>{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}</td>
     <td>{{ p.username }}</td>
-    <td>{{ 'Manager' if p.role == 'manager' else 'Crew' }}</td>
+    <td>
+      {% if user.is_admin and p.id != user.id %}
+      <form method="post" action="/users/{{ p.id }}/role" class="inline">
+        <select name="role" aria-label="Role for {{ p.display_name }}">
+          {% for value, label in (('crew', 'Crew'), ('manager', 'Manager'), ('admin', 'Admin')) %}<option value="{{ value }}"{% if p.role == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button>Save</button>
+      </form>
+      {% else %}{{ p.role|capitalize }}{% endif %}
+    </td>
     <td>
       <form method="post" action="/users/{{ p.id }}/priority" class="inline">
         <select name="priority" aria-label="Poster line priority for {{ p.display_name }}">
@@ -19,10 +28,10 @@
       </form>
     </td>
     <td class="actions">
-      {% if p.id != user.id %}
+      {% if p.id != user.id and (user.is_admin or p.role == 'crew') %}
       <form method="post" action="/users/{{ p.id }}/reset"><button>Reset password</button></form>
       <form method="post" action="/users/{{ p.id }}/active"><button>{{ 'Deactivate' if p.active else 'Reactivate' }}</button></form>
-      {% else %}<span class="muted">You</span>{% endif %}
+      {% elif p.id == user.id %}<span class="muted">You</span>{% else %}<span class="muted">Admin only</span>{% endif %}
     </td>
   </tr>
   {% endfor %}
@@ -36,7 +45,7 @@
 <form method="post" action="/users" class="fields">
   <label>Username <input name="username" required></label>
   <label>Name <input name="display_name"></label>
-  <label>Role <select name="role"><option value="crew">Crew</option><option value="manager">Manager</option></select></label>
+  <label>Role <select name="role"><option value="crew">Crew</option>{% if user.is_admin %}<option value="manager">Manager</option><option value="admin">Admin</option>{% endif %}</select></label>
   <button class="primary">Create login</button>
 </form>
 {% endblock %}

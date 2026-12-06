@@ -5,7 +5,7 @@
 <p>Rate how much traffic each {{ area_name|lower }} case gets, from 1 star (easy to miss) to 5 stars (the first thing guests see). When the planner suggests a layout, the most anticipated titles go in the highest-rated cases. Everyone's ratings are averaged.</p>
 
 {% if not rows %}
-<p class="empty">No {{ area_name|lower }} cases yet. {% if user.role == 'manager' %}<a href="/settings#cases">Add them in Settings.</a>{% else %}A manager can add them in Settings.{% endif %}</p>
+<p class="empty">No {{ area_name|lower }} cases yet. {% if user.is_admin %}<a href="/settings#cases">Add them in Settings.</a>{% else %}An admin can add them in Settings.{% endif %}</p>
 {% else %}
 <form method="post" action="/ratings">
   {% for c in rows %}

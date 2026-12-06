@@ -75,3 +75,36 @@ def test_title_requests_table_gains_the_tmdb_columns():
     with db() as conn:
         row = conn.execute("SELECT title, tmdb_id, release_date, poster_path FROM title_requests").fetchone()
         assert (row["title"], row["tmdb_id"], row["release_date"], row["poster_path"]) == ("Old Ask", None, None, None)
+
+
+def test_old_databases_gain_the_admin_role_and_keep_their_requests():
+    if db_path().exists():
+        db_path().unlink()
+    old = sqlite3.connect(db_path())
+    old.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('manager', 'crew')), password_hash TEXT NOT NULL,
+          must_change_password INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('boss', 'Boss', 'manager', 'x');
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('second', 'Second', 'manager', 'x');
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('crew', 'Crew', 'crew', 'x');
+        CREATE TABLE movies (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);
+        INSERT INTO movies (title) VALUES ('M');
+        CREATE TABLE poster_requests (id INTEGER PRIMARY KEY AUTOINCREMENT,
+          movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', given_variant_id INTEGER,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT);
+        INSERT INTO poster_requests (movie_id, user_id, kind) VALUES (1, 3, 'one_sheet');
+    """)
+    old.commit(); old.close()
+    init_db(); init_db()
+    with db() as conn:
+        roles = {r["username"]: r["role"] for r in conn.execute("SELECT username, role FROM users")}
+        assert roles == {"boss": "admin", "second": "manager", "crew": "crew"}      # the first manager becomes the admin
+        assert conn.execute("SELECT COUNT(*) FROM poster_requests").fetchone()[0] == 1
+        conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES ('new', 'New', 'admin', 'x')")
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        conn.execute("DELETE FROM users WHERE username = 'crew'")                     # cascade still works after the rebuild
+        assert conn.execute("SELECT COUNT(*) FROM poster_requests").fetchone()[0] == 0

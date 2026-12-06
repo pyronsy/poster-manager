@@ -8,7 +8,7 @@
 {% endif %}
 {% for p in people %}
 <section class="queue">
-  <h2>{{ p.display_name }} <span class="muted">{{ p.username }}, {{ p.role }}</span></h2>
+  <h2>{{ p.display_name }} <span class="muted">{{ p.username }}, {{ p.role|capitalize }}</span></h2>
   {% if not p.requests %}
   <p class="empty">No requests on record.</p>
   {% else %}

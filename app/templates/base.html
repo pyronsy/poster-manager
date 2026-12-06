@@ -13,20 +13,19 @@
   <a class="brand" href="/">Poster Manager</a>
   <nav>
     <a href="/">Inventory</a>
-    {% if user.role == 'manager' %}<a href="/layout">Layout</a>{% endif %}
+    {% if user.is_manager %}<a href="/layout">Layout</a>{% endif %}
     <a href="/requests">Request a Poster</a>
-    {% if user.role == 'manager' %}<a href="/requests/active">Active requests</a>{% endif %}
+    {% if user.is_manager %}<a href="/requests/active">Active requests</a>{% endif %}
     <a href="/requests/history">Request History</a>
-    {% if user.role == 'manager' %}<a href="/ratings">Case ratings</a>{% endif %}
-    {% if user.role == 'manager' %}
+    {% if user.is_manager %}<a href="/ratings">Case ratings</a>{% endif %}
+    {% if user.is_manager %}
     <a href="/users">Crew</a>
     <a href="/requests/former-crew">Former crew</a>
     <a href="/activity">Activity</a>
-    <a href="/settings">Settings</a>
     {% endif %}
-    <a href="/password">Password</a>
+    {% if user.is_admin %}<a href="/settings">Settings</a>{% endif %}
   </nav>
-  <form method="post" action="/logout"><button class="link">Sign out {{ user.display_name }}</button></form>
+  <a class="profile-link" href="/profile">{{ user.display_name }}</a>
 </header>
 {% endif %}
 <main>

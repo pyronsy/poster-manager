@@ -37,11 +37,11 @@
 </nav>
 
 {% if not configured %}
-<p class="empty">No poster cases yet. {% if user.role == 'manager' %}<a href="/settings#cases">Set up your cases in Settings</a> first.{% else %}A manager needs to set them up in Settings.{% endif %}</p>
+<p class="empty">No poster cases yet. {% if user.is_admin %}<a href="/settings#cases">Set up your cases in Settings</a> first.{% else %}An admin needs to set them up in Settings.{% endif %}</p>
 
 {% elif not layout %}
 <p class="empty">No layout for this week yet.</p>
-{% if user.role == 'manager' %}
+{% if user.is_manager %}
 <form method="post" action="/layout/suggest">
   <input type="hidden" name="week" value="{{ start }}">
   <button class="primary">Suggest a layout</button>
@@ -50,7 +50,7 @@
 {% endif %}
 
 {% else %}
-{% set editable = user.role == 'manager' and not layout.locked %}
+{% set editable = user.is_manager and not layout.locked %}
 <p>
   {% if layout.locked %}<span class="pill">Locked</span> This week is set. A manager can unlock it to make changes.
   {% else %}<span class="pill off">Draft</span> Not locked yet.{% endif %}
@@ -74,7 +74,7 @@
   {% if editable %}<button class="primary">Save changes</button>{% endif %}
 {% if editable %}</form>{% endif %}
 
-{% if user.role == 'manager' %}
+{% if user.is_manager %}
 <div class="buttons layout-actions">
   {% if layout.locked %}
   <form method="post" action="/layout/{{ layout.id }}/unlock"><button>Unlock this week</button></form>

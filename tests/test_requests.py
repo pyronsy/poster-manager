@@ -291,3 +291,11 @@ def test_connecting_skips_people_who_already_asked_for_the_movie():
         assert pr.adopt_title_requests(conn, movie_id, "Late Film", 7) == 0
         assert pr.waiting_titles(conn) == []
         assert conn.execute("SELECT COUNT(*) FROM poster_requests WHERE movie_id = ?", (movie_id,)).fetchone()[0] == 1
+
+
+def test_listing_can_be_limited_to_one_person():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet")
+        pr.add_request(conn, 1, 2, "one_sheet")
+        mine = pr.listing(conn, ("waiting", "given", "cancelled"), user_id=2)
+        assert [r["display_name"] for r in mine] == ["Bo"]

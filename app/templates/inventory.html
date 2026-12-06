@@ -16,11 +16,11 @@
 
 <div class="page-head">
   <h1>Inventory</h1>
-  {% if user.role == 'manager' %}<a class="button primary" href="/movies/add">Add a movie</a>{% endif %}
+  {% if user.is_manager %}<a class="button primary" href="/movies/add">Add a movie</a>{% endif %}
 </div>
 
-{% if not tmdb_ready and user.role == 'manager' %}
-<p class="notice">Movie search isn't set up yet. <a href="/settings">Add your TMDB key in Settings</a>, or type movies in by hand.</p>
+{% if not tmdb_ready and user.is_manager %}
+<p class="notice">Movie search isn't set up yet. {% if user.is_admin %}<a href="/settings">Add your TMDB key in Settings</a>{% else %}Ask an admin to add the TMDB key in Settings{% endif %}, or type movies in by hand.</p>
 {% endif %}
 
 {% if not stocked and not awaiting %}

@@ -233,7 +233,7 @@ def cancel_waiting_for_user(conn, user_id: int) -> int:
                                  "WHERE user_id = ? AND status = 'waiting'", (user_id,)).rowcount
 
 
-def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, r.id") -> list:
+def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, r.id", user_id=None) -> list:
     """Flat list of requests (with person, movie and design names) for the manager and history pages."""
     marks = ",".join("?" for _ in statuses)
     where = f"r.status IN ({marks})"
@@ -241,6 +241,9 @@ def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, 
     if user_active is not None:
         where += " AND u.active = ?"
         args.append(1 if user_active else 0)
+    if user_id is not None:
+        where += " AND r.user_id = ?"
+        args.append(user_id)
     rows = conn.execute(
         f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at,
                    u.display_name, u.priority, u.active, m.title,

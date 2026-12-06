@@ -4,12 +4,12 @@
 <section class="narrow">
   <p class="muted">Step 1 of 3: your account</p>
   <h1>Set up Poster Manager</h1>
-  <p>Create the first manager account. Managers can add crew members and reset their passwords.</p>
+  <p>Create the first account. It is the admin: the only role that can open Settings. Admins can add managers and crew.</p>
   <form method="post" action="/setup" class="stack">
     <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" required></label>
     <label>Your name <input name="display_name" value="{{ display_name or '' }}" autocomplete="name"></label>
     <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
-    <button class="primary">Create manager account</button>
+    <button class="primary">Create admin account</button>
   </form>
 </section>
 {% endblock %}

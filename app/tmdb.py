@@ -69,7 +69,7 @@ def check_key(key: str) -> None:
 def search_movies(query: str) -> list:
     key = get_key()
     if not key:
-        raise TMDBError("Movie search isn't set up yet. A manager can add the TMDB key in Settings. "
+        raise TMDBError("Movie search isn't set up yet. An admin can add the TMDB key in Settings. "
                         "You can still add a movie by typing it in below.")
     payload = _get("/search/movie", {"query": query, "include_adult": "false"}, key)
     return [

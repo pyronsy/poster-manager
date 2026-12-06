@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Your profile{% endblock %}
+{% block content %}
+<h1>{{ user.display_name }}</h1>
+<p class="muted">Signed in as {{ user.username }} ({{ user.role|capitalize }}).</p>
+<form method="post" action="/logout"><button>Sign out</button></form>
+
+<h2>Request history</h2>
+<p class="muted">Everything you've asked for. This list is read-only; change or cancel requests from <a href="/requests">Request a Poster</a>.</p>
+{% if not requests_ and not titles %}
+<p class="empty">You haven't asked for any posters yet.</p>
+{% else %}
+<table>
+  <thead><tr><th>Asked</th><th>Movie</th><th>Poster</th><th>Design</th><th>Outcome</th></tr></thead>
+  <tbody>
+  {% for r in requests_ %}
+  <tr>
+    <td>{{ r.created_at[:10] }}</td>
+    <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+    <td>{{ r.kind_label }}</td>
+    <td>{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
+    <td>{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
+  </tr>
+  {% endfor %}
+  {% for t in titles %}
+  <tr>
+    <td>{{ t.created_at[:10] }}</td><td>{{ t.title }}</td><td>{{ t.kind_label }}</td><td>Any design</td>
+    <td>{% if t.status == 'cancelled' %}Cancelled {{ (t.resolved_at or '')[:10] }}{% else %}Waiting, not in inventory yet{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Change password</h2>
+<form method="post" action="/profile/password" class="stack narrow">
+  <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+  <label>New password <input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
+  <label>New password again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+  <button class="primary">Save password</button>
+</form>
+
+<h2>Your activity</h2>
+<p class="muted">The last 100 things you did in the app. Times are UTC.</p>
+{% if not activity_ %}
+<p class="empty">Nothing yet.</p>
+{% else %}
+<table>
+  <thead><tr><th>When</th><th>What</th><th>Details</th></tr></thead>
+  <tbody>
+  {% for e in activity_ %}
+  <tr><td>{{ e.created_at }}</td><td>{{ e.action|replace('_', ' ')|capitalize }}</td><td>{{ e.detail }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
