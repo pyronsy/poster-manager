@@ -19,6 +19,10 @@
   <a class="button primary" href="/movies/add">Add a movie</a>
 </div>
 
+{% if not tmdb_ready and user.role == 'manager' %}
+<p class="notice">Movie search isn't set up yet. <a href="/settings">Add your TMDB key in Settings</a>, or type movies in by hand.</p>
+{% endif %}
+
 {% if not stocked and not awaiting %}
 <p class="empty">No movies yet. Add your first one to start tracking posters.</p>
 {% endif %}

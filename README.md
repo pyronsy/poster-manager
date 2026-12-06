@@ -8,14 +8,15 @@ Written in Python with plain web pages. There is no build step and no JavaScript
 ## Run it
 
 1. Install Docker Desktop (or Docker on your server/NAS).
-2. Copy `.env.example` to `.env`. Put your free TMDB key in it (https://www.themoviedb.org/settings/api).
-   Without a key the app still works; you type movies in instead of searching.
+2. Optional: copy `.env.example` to `.env` to set your time zone.
 3. Start it:
 
    ```
    docker compose up --build
    ```
-4. Open http://localhost:8000. The first visit asks you to create the manager account.
+4. Open http://localhost:8000. A two-step setup wizard runs on the first visit:
+   create the manager account, then paste your free TMDB key (https://www.themoviedb.org/settings/api)
+   to turn on movie search. You can skip the key and add it later under Settings; without it you type movies in.
    To use it from phones on your network, open `http://<that computer's address>:8000` instead.
 
 Stop with Ctrl+C. To run it in the background: `docker compose up -d`.
@@ -36,6 +37,7 @@ Stop the app first for the safest copy.
 ## What's built
 
 - Manager and crew logins; managers create accounts and reset passwords; new people choose their own password at first sign-in
+- First-run setup wizard, and a Settings page where managers add, replace or remove the TMDB key
 - Movie search through TMDB, or add by hand
 - Poster variants per movie (one-sheet or bus shelter), +/- counts, exact counts, "leave out of case rotation"
 - Run status per movie (later release, upcoming, showing, leaving soon, pull now) and an Awaiting stock list
@@ -52,6 +54,7 @@ Not built yet: weekly case layouts, crew poster requests, live sync between devi
 | When "upcoming" / "leaving soon" start | the two numbers at the top of `app/status.py` |
 | What a page does | `app/main.py` |
 | Database layout | `app/schema.sql` |
+| Settings saved in the app (like the TMDB key) | the `settings` table in `data/posters.db` |
 
 ## Before putting it on the internet
 

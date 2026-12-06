@@ -14,7 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
-from .db import data_dir, db, init_db, log
+from .db import data_dir, db, delete_setting, init_db, log, save_setting
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
 
 BASE = Path(__file__).parent
@@ -155,8 +155,7 @@ def setup_submit(request: Request, username: str = Form(...), display_name: str 
         log(conn, new_user, "setup", "First manager account created")
     request.session.clear()
     request.session["uid"] = new_user["id"]
-    flash(request, "Welcome! Start by adding your first movie.")
-    return go("/")
+    return go("/setup/tmdb")
 
 
 @app.get("/login")
@@ -228,7 +227,8 @@ def inventory(request: Request, user=Depends(require_user)):
     movies.sort(key=lambda m: (STATUS_ORDER.index(m["status"]), m["release_date"] or "9999", m["title"].lower()))
     awaiting = [m for m in movies if m["total"] == 0 and m["status"] != "pull_now"]
     stocked = [m for m in movies if m not in awaiting]
-    return render(request, "inventory.html", user, stocked=stocked, awaiting=awaiting)
+    return render(request, "inventory.html", user, stocked=stocked, awaiting=awaiting,
+                  tmdb_ready=tmdb.configured())
 
 
 @app.get("/movies/add")
@@ -240,7 +240,7 @@ def add_movie_form(request: Request, q: str = "", user=Depends(require_user)):
         except tmdb.TMDBError as err:
             error = str(err)
     return render(request, "add_movie.html", user, q=q, results=results, error=error,
-                  searched=bool(q.strip()))
+                  searched=bool(q.strip()), tmdb_ready=tmdb.configured())
 
 
 @app.post("/movies/add")
@@ -360,6 +360,70 @@ def delete_variant(variant_id: int, user=Depends(require_manager)):
         conn.execute("DELETE FROM poster_variants WHERE id = ?", (variant_id,))
         log(conn, user, "delete_variant", row["name"])
     return go(f"/movies/{movie_id}")
+
+
+# ---------- setup wizard step 2 and Settings (managers only) ----------
+
+def apply_tmdb_key(user, key: str, skip_test: bool):
+    """Test the key with TMDB, then save it. Returns (problem message or None, tmdb_unreachable)."""
+    key = key.strip()
+    if not key:
+        return "Paste your TMDB key first.", False
+    if not skip_test:
+        try:
+            tmdb.check_key(key)
+        except tmdb.TMDBError as err:
+            return str(err), err.unreachable
+    with db() as conn:
+        save_setting(conn, "tmdb_api_key", key)
+        log(conn, user, "set_tmdb_key", "TMDB key saved")   # the key itself is never logged
+    return None, False
+
+
+@app.get("/setup/tmdb")
+def setup_tmdb_form(request: Request, user=Depends(require_manager)):
+    return render(request, "setup_tmdb.html", user)
+
+
+@app.post("/setup/tmdb")
+def setup_tmdb_submit(request: Request, api_key: str = Form(""), skip_test: str = Form(""),
+                      user=Depends(require_manager)):
+    problem, unreachable = apply_tmdb_key(user, api_key, bool(skip_test))
+    if problem:
+        return render(request, "setup_tmdb.html", user, status_code=400, error=problem, unreachable=unreachable)
+    flash(request, "Movie search is ready. Add your first movie.")
+    return go("/")
+
+
+@app.post("/setup/tmdb/skip")
+def setup_tmdb_skip(request: Request, user=Depends(require_manager)):
+    flash(request, "Skipped movie search for now. You can still type movies in, or add the key later in Settings.")
+    return go("/")
+
+
+@app.get("/settings")
+def settings_page(request: Request, user=Depends(require_manager)):
+    return render(request, "settings.html", user, tmdb_source=tmdb.key_source(), tmdb_hint=tmdb.key_hint())
+
+
+@app.post("/settings/tmdb")
+def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str = Form(""),
+                       user=Depends(require_manager)):
+    problem, unreachable = apply_tmdb_key(user, api_key, bool(skip_test))
+    if problem:
+        return render(request, "settings.html", user, status_code=400, error=problem, unreachable=unreachable,
+                      tmdb_source=tmdb.key_source(), tmdb_hint=tmdb.key_hint())
+    flash(request, "TMDB key saved.")
+    return go("/settings")
+
+
+@app.post("/settings/tmdb/remove")
+def settings_tmdb_remove(request: Request, user=Depends(require_manager)):
+    with db() as conn:
+        delete_setting(conn, "tmdb_api_key")
+        log(conn, user, "remove_tmdb_key", "TMDB key removed")
+    flash(request, "TMDB key removed.")
+    return go("/settings")
 
 
 # ---------- crew accounts (managers only) ----------

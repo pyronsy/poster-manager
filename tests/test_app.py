@@ -104,8 +104,78 @@ def test_bad_date_is_refused(manager):
     assert "isn't a valid date" in manager.get(f"/movies/{movie_id}").text
 
 
-def test_search_without_api_key_explains_what_to_do(manager):
-    assert "TMDB_API_KEY" in manager.get("/movies/add?q=dune").text
+def test_search_without_key_points_managers_to_settings(manager):
+    page = manager.get("/movies/add?q=dune").text
+    assert "Settings" in page and 'href="/settings"' in page
+
+
+def test_setup_continues_to_the_tmdb_step(client):
+    response = client.post("/setup", data={"username": "boss", "display_name": "", "password": "longenough1"})
+    assert response.headers["location"] == "/setup/tmdb"
+    assert "Step 2 of 2" in client.get("/setup/tmdb").text
+
+
+def test_wizard_tests_and_saves_key(manager, monkeypatch):
+    tested = []
+    monkeypatch.setattr(tmdb, "check_key", lambda key: tested.append(key))
+    response = manager.post("/setup/tmdb", data={"api_key": "  abc123  "})
+    assert response.status_code == 303 and response.headers["location"] == "/"
+    assert tested == ["abc123"] and tmdb.configured()
+    settings = manager.get("/settings").text
+    assert "abc123" not in settings and "c123" in settings          # only the last four show
+    assert "abc123" not in manager.get("/activity").text            # never logged
+
+
+def test_wizard_rejects_a_bad_key(manager, monkeypatch):
+    def reject(key):
+        raise tmdb.TMDBError("TMDB didn't accept that key.")
+    monkeypatch.setattr(tmdb, "check_key", reject)
+    response = manager.post("/setup/tmdb", data={"api_key": "wrong"})
+    assert response.status_code == 400 and "didn't accept" in response.text
+    assert not tmdb.configured()
+
+
+def test_unreachable_tmdb_offers_save_without_testing(manager, monkeypatch):
+    def offline(key):
+        raise tmdb.TMDBError("Couldn't reach TMDB.", unreachable=True)
+    monkeypatch.setattr(tmdb, "check_key", offline)
+    response = manager.post("/setup/tmdb", data={"api_key": "abc123"})
+    assert response.status_code == 400 and "Save without testing" in response.text
+    saved = manager.post("/setup/tmdb", data={"api_key": "abc123", "skip_test": "1"})
+    assert saved.status_code == 303 and tmdb.configured()
+
+
+def test_skipping_the_key_step(manager):
+    assert manager.post("/setup/tmdb/skip").headers["location"] == "/"
+    assert not tmdb.configured()
+    assert "Movie search isn't set up yet" in manager.get("/").text
+
+
+def test_replace_and_remove_key_in_settings(manager, monkeypatch):
+    monkeypatch.setattr(tmdb, "check_key", lambda key: None)
+    manager.post("/settings/tmdb", data={"api_key": "first-key-1111"})
+    manager.post("/settings/tmdb", data={"api_key": "second-key-2222"})
+    assert tmdb.get_key() == "second-key-2222"
+    manager.post("/settings/tmdb/remove")
+    assert not tmdb.configured()
+
+
+def test_env_key_is_used_when_nothing_saved(manager, monkeypatch):
+    monkeypatch.setenv("TMDB_API_KEY", "from-env-9999")
+    assert tmdb.get_key() == "from-env-9999" and tmdb.key_source() == "env"
+    monkeypatch.setattr(tmdb, "check_key", lambda key: None)
+    manager.post("/settings/tmdb", data={"api_key": "saved-key-0000"})
+    assert tmdb.get_key() == "saved-key-0000"                       # saved key wins
+
+
+def test_crew_cannot_open_settings(manager):
+    manager.post("/users", data={"username": "sam", "display_name": "Sam", "role": "crew"})
+    temp = re.search(r"Temporary password: (\w+)", manager.get("/users").text).group(1)
+    manager.post("/logout")
+    manager.post("/login", data={"username": "sam", "password": temp})
+    manager.post("/password", data={"current": temp, "new": "my-own-pass", "confirm": "my-own-pass"})
+    assert manager.get("/settings").status_code == 403
+    assert manager.post("/settings/tmdb", data={"api_key": "x"}).status_code == 403
 
 
 def test_search_results_can_be_added(manager, monkeypatch):

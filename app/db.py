@@ -44,3 +44,21 @@ def log(conn, user, action: str, detail: str = "") -> None:
         "INSERT INTO audit_log (user_id, username, action, detail) VALUES (?, ?, ?, ?)",
         (user["id"] if user else None, user["username"] if user else "", action, detail),
     )
+
+
+def get_setting(key: str, default: str = "") -> str:
+    with db() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def save_setting(conn, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def delete_setting(conn, key: str) -> None:
+    conn.execute("DELETE FROM settings WHERE key = ?", (key,))

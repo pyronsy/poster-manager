@@ -103,3 +103,10 @@ table { width: 100%; border-collapse: collapse; background: var(--card); border:
 th, td { text-align: left; padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 tr.inactive td { color: var(--muted); }
 td.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
+.narrow.wide { max-width: 34rem; }
+.steps { padding-left: 1.4rem; }
+.steps li { margin-bottom: 0.4rem; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.skip { margin-top: 1rem; display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+code { background: var(--line); padding: 0.05rem 0.35rem; border-radius: 0.25rem; }

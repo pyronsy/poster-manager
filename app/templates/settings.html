@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+
+<h2>Movie search (TMDB)</h2>
+{% if tmdb_source == 'saved' %}
+<p>A key is saved: <strong>{{ tmdb_hint }}</strong></p>
+{% elif tmdb_source == 'env' %}
+<p>Using the key from the server's <code>.env</code> file: <strong>{{ tmdb_hint }}</strong>. A key saved here takes priority.</p>
+{% else %}
+<p>No key yet. Movie search is off until you add one. You can still type movies in by hand.</p>
+{% endif %}
+
+<form method="post" action="/settings/tmdb" class="stack">
+  <label>{% if tmdb_source %}Replace the key{% else %}TMDB key{% endif %}
+    <input type="password" name="api_key" autocomplete="off" spellcheck="false" required></label>
+  <div class="buttons">
+    <button class="primary">Test and save key</button>
+    {% if unreachable %}<button name="skip_test" value="1">Save without testing</button>{% endif %}
+  </div>
+</form>
+<p class="muted">Get a free key at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>. The key is stored in the app's data folder, so keep that folder private.</p>
+
+{% if tmdb_source == 'saved' %}
+<form method="post" action="/settings/tmdb/remove" onsubmit="return confirm('Remove the saved TMDB key? Movie search will stop working.')">
+  <button class="danger">Remove saved key</button>
+</form>
+{% endif %}
+{% endblock %}
