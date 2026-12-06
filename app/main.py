@@ -5,7 +5,7 @@ import re
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
     print(storage.describe(), flush=True)        # shows up in `docker compose logs`
     init_db()
     purge_unverified()
+    refresh_pull_dates()
     try:
         config.ensure_file()
     except config.ConfigError as err:
@@ -75,6 +76,10 @@ def render(request: Request, name: str, user=None, status_code: int = 200, **con
     context["flash"] = request.session.pop("flash", None)
     context["kinds"] = KINDS
     context["storage_warning"] = storage.warning() if user is not None and user["is_manager"] else None
+    if user is not None:
+        with db() as conn:
+            waiting = poster_requests.notifications_for(conn, user["id"])
+        context["notification_count"] = len(waiting["ready"]) + len(waiting["confirm"])
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -195,6 +200,12 @@ MAX_FAILED = 3
 UNVERIFIED_DAYS = 7        # a self-made account nobody verifies in this long is deleted
 UNVERIFIED_LIMIT = 25      # most waiting self-made accounts at once; after that only a manager or admin can add people
 PENDING = f"Your account is waiting for a manager or admin to verify it. Unverified accounts are deleted after {UNVERIFIED_DAYS} days."
+
+
+def refresh_pull_dates() -> None:
+    """Titles that have opened and left the locked layouts get their pull date set automatically."""
+    with db() as conn:
+        layouts.auto_pull_dates(conn)
 
 
 def purge_unverified() -> int:
@@ -539,6 +550,7 @@ def password_submit(request: Request, current: str = Form(...), new: str = Form(
 
 @app.get("/")
 def inventory(request: Request, user=Depends(require_user)):
+    refresh_pull_dates()
     with db() as conn:
         rows = conn.execute(
             """SELECT m.*, COALESCE(SUM(v.copies), 0) AS total
@@ -1171,6 +1183,7 @@ def layout_lock(request: Request, layout_id: int, user=Depends(require_manager))
         start = date.fromisoformat(row["week_start"])
         conn.execute("UPDATE layouts SET locked = 1 WHERE id = ?", (layout_id,))
         log(conn, user, "lock_layout", layouts.week_label(start))
+    refresh_pull_dates()
     flash(request, "Layout locked.")
     return go(layout_url(start))
 
@@ -1210,7 +1223,7 @@ def requests_page(request: Request, user=Depends(require_user)):
                              "designs": [v for v in all_designs if v["movie_id"] == movie_id and v["kind"] == kind],
                              "order": (STATUS_ORDER.index(status), movie["title"].lower())})
         for entry in queue["given"]:
-            if entry["user_id"] == user["id"]:
+            if entry["user_id"] == user["id"] and not entry["received_at"]:      # confirmed ones live in the archive
                 mine.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
                              "design_name": design_names.get(entry["given_variant_id"]), "status": "given",
                              "order": (STATUS_ORDER.index(status), movie["title"].lower())})
@@ -1228,11 +1241,33 @@ def requests_page(request: Request, user=Depends(require_user)):
                   my_titles=my_titles)
 
 
+@app.get("/notifications")
+def notifications(request: Request, user=Depends(require_user)):
+    refresh_pull_dates()
+    with db() as conn:
+        items = poster_requests.notifications_for(conn, user["id"])
+    return render(request, "notifications.html", user, **items)
+
+
+@app.post("/notifications/{request_id}/accept")
+def accept_poster(request: Request, request_id: int, user=Depends(require_user)):
+    try:
+        with db() as conn:
+            row = poster_requests.receive(conn, request_id, user["id"])
+            log(conn, user, "confirm_received", f"{row['title']} ({poster_requests.LABELS[row['kind']]})")
+    except poster_requests.RequestError as err:
+        flash(request, str(err), "error")
+        return go("/notifications")
+    flash(request, f"Thanks. {row['title']} is confirmed as received and moved to Request History.")
+    return go("/notifications")
+
+
 @app.get("/requests/active")
 def active_requests(request: Request, user=Depends(require_manager)):
+    refresh_pull_dates()
     with db() as conn:
         queues = poster_requests.queues_for(conn)
-        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title FROM movies")}
+        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, pull_date FROM movies")}
         variants = [dict(r) for r in conn.execute("SELECT * FROM poster_variants ORDER BY name COLLATE NOCASE")]
     rows = []
     for (movie_id, kind), queue in queues.items():
@@ -1244,18 +1279,20 @@ def active_requests(request: Request, user=Depends(require_manager)):
         for entry in queue["waiting"]:
             rows.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
                          "design_name": names.get(entry["variant_id"]), "designs": designs,
+                         "give_block": poster_requests.give_block(movie["pull_date"]),
                          "options": [v for v in designs if v["copies"] > 0],
                          "pick": entry["gets_variant_id"] or entry["variant_id"]})
     rows.sort(key=lambda r: (r["title"].lower(), r["kind"], r["position"]))
     with db() as conn:
         titles = poster_requests.waiting_titles(conn)
-    return render(request, "requests_active.html", user, rows=rows, titles=titles)
+        unconfirmed = [r for r in poster_requests.listing(conn, ("given",), order="r.resolved_at DESC, r.id DESC") if not r["received_at"]]
+    return render(request, "requests_active.html", user, rows=rows, titles=titles, unconfirmed=unconfirmed)
 
 
 @app.get("/requests/history")
 def request_history(request: Request, user=Depends(require_user)):
     with db() as conn:
-        rows = poster_requests.listing(conn, ("given",), order="r.resolved_at DESC, r.id DESC")
+        rows = [r for r in poster_requests.listing(conn, ("given",), order="r.received_at DESC, r.id DESC") if r["received_at"]]
     return render(request, "requests_history.html", user, rows=rows)
 
 
@@ -1270,6 +1307,40 @@ def former_crew(request: Request, user=Depends(require_manager)):
     return render(request, "former_crew.html", user, people=people)
 
 
+def request_time(value: str, user):
+    """For admins entering a request that was made before this app was used: when it was really made.
+    Returns (UTC time text or None, problem or None). The time typed is the server's local time. Blank means now."""
+    value = value.strip()
+    if not value:
+        return None, None
+    if not user["is_admin"]:
+        raise HTTPException(status_code=403, detail="Only an admin can set the date of a request.")
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None, f"\u201c{value}\u201d isn't a valid date and time."
+    when = when.astimezone(timezone.utc) if when.tzinfo else when.astimezone().astimezone(timezone.utc)
+    if when > datetime.now(timezone.utc):
+        return None, "A request can't be dated in the future."
+    if when.year < 2000:
+        return None, "That date is too far back. Use a year from 2000 on."
+    return when.strftime("%Y-%m-%d %H:%M:%S"), None
+
+
+def asked_for(for_user: str, user) -> int:
+    """Whose request this is. Only an admin may enter one for someone else; anyone else asking is refused."""
+    if for_user.strip().isdigit() and int(for_user) != user["id"]:
+        if not user["is_admin"]:
+            raise HTTPException(status_code=403, detail="Only an admin can add someone else to a line.")
+        return int(for_user)
+    return user["id"]
+
+
+def requestable_people(conn) -> list:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, display_name FROM users WHERE active = 1 AND verified = 1 ORDER BY display_name COLLATE NOCASE")]
+
+
 @app.get("/requests/new")
 def new_request(request: Request, movie_id: int = 0, user=Depends(require_user)):
     """Pick a design for one movie. This is where all poster requests are made."""
@@ -1278,37 +1349,42 @@ def new_request(request: Request, movie_id: int = 0, user=Depends(require_user))
     with db() as conn:
         movie = get_movie(conn, movie_id)
         lines = request_lines_for(conn, movie_id, user)
-        people = [dict(r) for r in conn.execute(
-            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")] if user["is_manager"] else None
+        people = requestable_people(conn) if user["is_admin"] else None
     return render(request, "request_new.html", user, movie=movie, request_lines=lines, people=people)
 
 
 @app.post("/requests")
 def create_request(request: Request, movie_id: int = Form(...), kind: str = Form(...), variant_id: str = Form(""),
-                   for_user: str = Form(""), user=Depends(require_user)):
-    target_id = int(for_user) if user["is_manager"] and for_user.strip().isdigit() else user["id"]
+                   for_user: str = Form(""), request_date: str = Form(""), user=Depends(require_user)):
+    target_id = asked_for(for_user, user)
     design_id = int(variant_id) if variant_id.strip().isdigit() else None
     destination = f"/requests/new?movie_id={movie_id}"        # a failed request stays on the design page
+    made_at, problem = request_time(request_date, user)
+    if problem:
+        flash(request, problem, "error")
+        return go(destination)
     try:
         with db() as conn:
             movie = get_movie(conn, movie_id)
-            person = conn.execute("SELECT username, display_name FROM users WHERE id = ? AND active = 1", (target_id,)).fetchone()
+            person = conn.execute("SELECT username, display_name FROM users WHERE id = ? AND active = 1 AND verified = 1", (target_id,)).fetchone()
             if person is None:
                 raise poster_requests.RequestError("That person isn't an active crew member.")
-            poster_requests.add_request(conn, movie_id, target_id, kind, design_id)
+            poster_requests.add_request(conn, movie_id, target_id, kind, design_id, made_at)
             design = conn.execute("SELECT name FROM poster_variants WHERE id = ?", (design_id,)).fetchone() if design_id else None
             design_note = f", {design['name']}" if design else ", any design"
-            log(conn, user, "request_poster", f"{person['username']}: {movie['title']} ({poster_requests.LABELS[kind]}{design_note})")
+            log(conn, user, "request_poster", f"{person['username']}: {movie['title']} ({poster_requests.LABELS[kind]}{design_note})"
+                + (f", dated {made_at} UTC" if made_at else ""))
     except poster_requests.RequestError as err:
         flash(request, str(err), "error")
         return go(destination)
     flash(request, f"Requested the {poster_requests.LABELS[kind].lower()} poster ({design['name'] if design else 'any design'}) "
-                   f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}."))
+                   f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}.")
+          + (f" Dated {request_date.strip().replace('T', ' ')}, so it holds that place in line." if made_at else ""))
     return go("/requests")                 # a submitted request returns to the main Request a Poster page
 
 
 @app.get("/requests/title")
-def find_title(request: Request, q: str = "", user=Depends(require_user)):
+def find_title(request: Request, q: str = "", for_user: str = "", request_date: str = "", user=Depends(require_user)):
     """Search TMDB for a title that isn't in the inventory, so the request can be matched to it."""
     results, error = [], None
     if q.strip():
@@ -1318,24 +1394,39 @@ def find_title(request: Request, q: str = "", user=Depends(require_user)):
             error = str(err)
     with db() as conn:
         in_inventory = {r["tmdb_id"]: r["id"] for r in conn.execute("SELECT id, tmdb_id FROM movies WHERE tmdb_id IS NOT NULL")}
+        people = requestable_people(conn) if user["is_admin"] else None
     return render(request, "request_title.html", user, q=q, results=results, error=error, searched=bool(q.strip()),
-                  in_inventory=in_inventory, tmdb_ready=tmdb.configured())
+                  in_inventory=in_inventory, tmdb_ready=tmdb.configured(), people=people,
+                  for_user=for_user if user["is_admin"] else "", request_date=request_date if user["is_admin"] else "")
 
 
 @app.post("/requests/title")
 def create_title_request(request: Request, title: str = Form(""), kind: str = Form(""), tmdb_id: str = Form(""),
-                         release_date: str = Form(""), poster_path: str = Form(""), user=Depends(require_user)):
-    """Ask for a poster of a title that isn't in the inventory (no movie record is created)."""
+                         release_date: str = Form(""), poster_path: str = Form(""), for_user: str = Form(""),
+                         request_date: str = Form(""), user=Depends(require_user)):
+    """Ask for a poster of a title that isn't in the inventory (no movie record is created).
+    Managers can do it for someone else, and admins can give the date it was really asked."""
     tid = int(tmdb_id) if tmdb_id.strip().isdigit() else None
+    target_id = asked_for(for_user, user)
+    made_at, problem = request_time(request_date, user)
+    if problem:
+        flash(request, problem, "error")
+        return go("/requests/title")
     try:
         with db() as conn:
-            poster_requests.add_title_request(conn, user["id"], title, kind, tid, release_date.strip()[:10], poster_path.strip())
-            log(conn, user, "request_title", f"{user['username']}: {' '.join(title.split())} ({poster_requests.LABELS[kind]})")
+            person = conn.execute("SELECT username, display_name FROM users WHERE id = ? AND active = 1 AND verified = 1", (target_id,)).fetchone()
+            if person is None:
+                raise poster_requests.RequestError("That person isn't an active crew member.")
+            poster_requests.add_title_request(conn, target_id, title, kind, tid, release_date.strip()[:10], poster_path.strip(), made_at)
+            log(conn, user, "request_title", f"{person['username']}: {' '.join(title.split())} ({poster_requests.LABELS[kind]})"
+                + (f", dated {made_at} UTC" if made_at else ""))
     except poster_requests.RequestError as err:
         flash(request, str(err), "error")
         return go("/requests")
-    flash(request, f"Asked for the {poster_requests.LABELS[kind].lower()} poster of {' '.join(title.split())}. "
-                   "It isn't in the inventory yet. When a manager adds it, your request connects automatically for any design.")
+    who = "you" if target_id == user["id"] else person["display_name"]
+    flash(request, f"Asked for the {poster_requests.LABELS[kind].lower()} poster of {' '.join(title.split())} for {who}. "
+                   "It isn't in the inventory yet. When a manager adds it, the request connects automatically for any design"
+                   + (f", keeping its date of {request_date.strip().replace('T', ' ')}." if made_at else "."))
     return go("/requests")
 
 
@@ -1402,6 +1493,7 @@ def cancel_request(request: Request, request_id: int, user=Depends(require_user)
 
 @app.post("/requests/{request_id}/give")
 def give_request(request: Request, request_id: int, variant_id: int = Form(...), user=Depends(require_manager)):
+    refresh_pull_dates()
     with db() as conn:
         destination = request_destination(request)
         try:

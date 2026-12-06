@@ -19,6 +19,7 @@
     {% if user.is_manager %}<a href="/layout">Layout</a>{% endif %}
     <a href="/requests">Request a Poster</a>
     {% if user.is_manager %}<a href="/requests/active">Active requests</a>{% endif %}
+    <a href="/notifications">Notifications{% if notification_count %} <span class="badge" aria-label="{{ notification_count }} waiting">{{ notification_count }}</span>{% endif %}</a>
     <a href="/requests/history">Request History</a>
     {% if user.is_manager %}
     <a href="/users">Crew</a>

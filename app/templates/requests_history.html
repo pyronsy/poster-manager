@@ -2,21 +2,21 @@
 {% block title %}Request History{% endblock %}
 {% block content %}
 <h1>Request History</h1>
-<p class="muted">Every poster that has been given out, newest first.</p>
+<p class="muted">The archive: posters that were given out and confirmed as received by the person, newest first.</p>
 {% if not rows %}
-<p class="empty">No posters have been given yet.</p>
+<p class="empty">Nothing has been confirmed as received yet.</p>
 {% else %}
 <table>
-  <thead><tr><th>Given</th><th>Movie</th><th>Poster</th><th>Design given</th><th>Person</th>{% if user.is_manager %}<th></th>{% endif %}</tr></thead>
+  <thead><tr><th>Received</th><th>Given</th><th>Movie</th><th>Poster</th><th>Design given</th><th>Person</th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr>
+    <td data-label="Received">{{ (r.received_at or '')[:10] }}</td>
     <td data-label="Given">{{ (r.resolved_at or '')[:10] }}</td>
     <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
     <td data-label="Poster">{{ r.kind_label }}</td>
     <td data-label="Design given">{{ r.given_name or 'Design since removed' }}</td>
     <td data-label="Person">{{ r.display_name }}{% if not r.active %} <span class="pill off">Former crew</span>{% endif %}</td>
-    {% if user.is_manager %}<td data-label=""><form method="post" action="/requests/{{ r.id }}/undo" class="inline"><button>Undo</button></form></td>{% endif %}
   </tr>
   {% endfor %}
   </tbody>

@@ -253,3 +253,4 @@ details.inline-details summary { cursor: pointer; color: var(--accent); min-heig
 .brand .muted { font-weight: 400; margin-left: 0.4rem; }
 .result .copies { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
 .result .copies input { width: 4.5rem; }
+.badge { display: inline-block; min-width: 1.3em; padding: 0 .4em; border-radius: 1em; background: #c0392b; color: #fff; font-size: .8em; text-align: center; line-height: 1.5; }

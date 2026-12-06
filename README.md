@@ -109,6 +109,42 @@ something at home (a NAS, say), open `config/config.json`, set `"allow_private_i
 
 Not built yet: live sync between devices, home-screen install.
 
+## Notifications and confirming receipt
+
+- Everyone has a **Notifications** tab. A red number next to it shows how many things are waiting.
+- **Ready for you:** when a person is far enough up the line to get a copy and the movie's pull date has come, the poster shows
+  here as ready, so they know to ask a manager for it.
+- **Confirm you received it:** after a manager marks a poster as given, it shows here with an **Accept, I received it** button.
+  Until the person accepts, it stays on their Request a Poster list and under "Given, waiting for the person to confirm" on
+  **Active requests**, where a manager can still Undo it.
+- **Accepting moves the request to Request History**, which is now the archive of confirmed requests. A confirmed request can't be undone.
+- Posters given before this feature existed were archived automatically when the app was upgraded.
+- Notifications are shown in the app only. Nothing is emailed.
+
+## Giving posters out, and pull dates
+
+- **Posters are only given on or after the movie's pull date.** On **Active requests**, a movie whose pull date is
+  in the future, or not set, shows "Can't be given yet" instead of the **Mark as given** button, and the server refuses the
+  request too. There is no override: change the pull date on the movie page if it is wrong.
+- **Pull dates fill in by themselves from the layouts.** When a title has opened (its opening date has come) and has no pull
+  date, and it was on a **locked** weekly layout but is not on the next locked week's layout, its pull date is set to
+  the Monday of that next week, as long as that is on or after its opening date. The activity log records each automatic change.
+  Dates set by hand are never replaced. Draft (unlocked) layouts are ignored, so lock each week's layout.
+- The update runs when the inventory, Active requests or the layout lock is used, and when the app starts. It only looks at
+  weeks that have already started, and it needs a locked layout for the week the title dropped off.
+
+## Entering requests for other people, and older requests
+
+- **Admins only** can add a request on behalf of someone else (to stop line-jumping or padding a line): on the request page for a
+  movie, pick the person from **Add someone to the line**, or choose **Request for** on the "title not in inventory" page.
+  Managers and crew can only ask for themselves, and the server refuses anything else.
+- **Admins only** can also fill in **Date and time it was really asked**. Use it to enter requests made on paper or by
+  message before the app was in use. That date, not today's, sets the request's place in line, so earlier asks come first.
+  Times are the server's local time. Dates in the future or before the year 2000 are refused.
+- A dated request for a title that isn't in inventory keeps its date when the title is later added.
+- Every entry is recorded in the activity log, including the date given.
+- People who are inactive or waiting to be verified can't be chosen.
+
 ## Add a movie by photo
 
 On **Add a movie**, managers press **Add by photo of the poster** and take (or choose) a picture of a poster. The app sends
@@ -119,7 +155,7 @@ poster design called **From photo** with that many copies. If the first link fai
 movie and design are still added, with a message saying no picture was saved. Photographing a poster whose picture is already on a design
 adds the copies to that design instead of making a second one. Rename the design on the movie page.
 
-Set up (an admin does this once, under **Settings, Photo search**):
+Step-by-step setup is in [docs/GOOGLE-VISION.md](docs/GOOGLE-VISION.md). In short (an admin does this once, under **Settings, Photo search**):
 1. In Google Cloud, create or pick a project, enable the **Cloud Vision API**, and turn on billing (Google requires it, even though the first 1,000 searches a month are free).
 2. Create an **API key** (APIs & Services, Credentials) and restrict it to the Cloud Vision API.
 3. Paste the key in Settings. Also set the monthly limit (900 by default), so the app stops before the free allowance runs out.

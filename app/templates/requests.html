@@ -20,7 +20,7 @@
   {% for r in mine %}
   <li>
     <a href="/movies/{{ r.movie_id }}">{{ r.title }}</a>, {{ r.kind_label|lower }}{% if r.design_name %}, {{ r.design_name }}{% else %}, any design{% endif %}
-    {% if r.status == 'given' %}<span class="pill ok">Given</span>
+    {% if r.status == 'given' %}<span class="pill ok">Given</span> <a href="/notifications">Confirm you received it</a>
     {% elif r.gets %}<span class="pill ok">#{{ r.position }} in line, gets one</span>
     {% else %}<span class="pill short">#{{ r.position }} in line, not enough left</span>{% endif %}
     {% if r.status == 'waiting' %}

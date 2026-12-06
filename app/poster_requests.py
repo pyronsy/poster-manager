@@ -10,6 +10,9 @@ the people still behind them in line (so they don't use up a design someone else
 finds nothing left is marked short. When a manager hands a poster over, that copy is taken out of stock.
 """
 from collections import Counter
+from datetime import date
+
+from .status import parse_date
 
 KINDS = ("one_sheet", "bus_shelter")
 LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
@@ -54,7 +57,7 @@ def queues_for(conn, movie_id=None) -> dict:
         stocks.setdefault((row["movie_id"], row["kind"]), {})[row["id"]] = row["copies"]
     rows = conn.execute(
         f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.variant_id, r.given_variant_id, r.status,
-                   r.created_at, r.resolved_at, u.display_name
+                   r.created_at, r.resolved_at, r.received_at, u.display_name
             FROM poster_requests r JOIN users u ON u.id = r.user_id
             WHERE r.status IN ('waiting', 'given') {where_r}
             ORDER BY r.created_at, r.id""", args).fetchall()
@@ -84,7 +87,7 @@ def check_design(conn, movie_id: int, kind: str, variant_id):
     return variant_id
 
 
-def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None) -> int:
+def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None, created_at=None) -> int:
     if kind not in KINDS:
         raise RequestError("Choose one-sheet or standee.")
     variant_id = check_design(conn, movie_id, kind, variant_id)
@@ -94,8 +97,9 @@ def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None) -
     if existing:
         raise RequestError("Already asked for this poster. It's waiting in line." if existing["status"] == "waiting"
                            else "Already got this poster.")
-    return conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, variant_id) VALUES (?, ?, ?, ?)",
-                        (movie_id, user_id, kind, variant_id)).lastrowid
+    # created_at is only given when an admin enters a request that was made before the app was used: it sets the place in line
+    return conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, variant_id, created_at) VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))",
+                        (movie_id, user_id, kind, variant_id, created_at)).lastrowid
 
 
 def get_request(conn, request_id: int):
@@ -125,11 +129,24 @@ def cancel(conn, request_id: int):
     return row
 
 
+def give_block(pull_date, today=None):
+    """Why posters can't be handed out yet, or None. Posters are only given on or after the movie's pull date."""
+    pull = parse_date(pull_date)
+    if pull is None:
+        return "No pull date is set for this movie, so its posters can't be given out yet. Set the pull date on the movie page."
+    if (today or date.today()) < pull:
+        return f"Posters can only be given out on or after the pull date ({pull.isoformat()})."
+    return None
+
+
 def give(conn, request_id: int, variant_id: int):
     """Hand a poster over: takes one copy of the chosen variant out of stock. Returns (request, variant)."""
     row = get_request(conn, request_id)
     if row["status"] != "waiting":
         raise RequestError("That request isn't waiting any more.")
+    blocked = give_block(conn.execute("SELECT pull_date FROM movies WHERE id = ?", (row["movie_id"],)).fetchone()["pull_date"])
+    if blocked:
+        raise RequestError(blocked)
     variant = conn.execute("SELECT * FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
     if variant is None or variant["movie_id"] != row["movie_id"] or variant["kind"] != row["kind"]:
         raise RequestError(f"Pick one of this movie's {LABELS[row['kind']].lower()} posters.")
@@ -141,11 +158,49 @@ def give(conn, request_id: int, variant_id: int):
     return row, variant
 
 
+def receive(conn, request_id: int, user_id: int):
+    """The person confirms they got the poster they were given. That moves the request to the archive."""
+    row = get_request(conn, request_id)
+    if row["user_id"] != user_id:
+        raise RequestError("That request belongs to someone else.")
+    if row["status"] != "given":
+        raise RequestError("That poster hasn't been marked as given yet.")
+    if row["received_at"]:
+        raise RequestError("You already confirmed this one.")
+    conn.execute("UPDATE poster_requests SET received_at = datetime('now') WHERE id = ?", (request_id,))
+    return row
+
+
+def notifications_for(conn, user_id: int) -> dict:
+    """What a person should hear about: {"ready": posters they can pick up now, "confirm": posters given to them to confirm}.
+    A poster is ready when the person is far enough up the line to get a copy and the movie's pull date has come."""
+    movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, pull_date FROM movies")}
+    designs = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM poster_variants")}
+    ready, confirm = [], []
+    for (movie_id, kind), queue in queues_for(conn).items():
+        movie = movies.get(movie_id)
+        if movie is None:
+            continue
+        for entry in queue["waiting"]:
+            if entry["user_id"] == user_id and entry["gets"] and give_block(movie["pull_date"]) is None:
+                ready.append({"id": entry["id"], "movie_id": movie_id, "title": movie["title"], "kind_label": LABELS[kind],
+                              "design": designs.get(entry["gets_variant_id"]), "when": movie["pull_date"]})
+        for entry in queue["given"]:
+            if entry["user_id"] == user_id and not entry["received_at"]:
+                confirm.append({"id": entry["id"], "movie_id": movie_id, "title": movie["title"], "kind_label": LABELS[kind],
+                                "design": designs.get(entry["given_variant_id"]), "when": (entry["resolved_at"] or "")[:10]})
+    ready.sort(key=lambda n: n["title"].lower())
+    confirm.sort(key=lambda n: n["when"], reverse=True)
+    return {"ready": ready, "confirm": confirm}
+
+
 def undo_give(conn, request_id: int) -> bool:
     """Put a handed-over request back in line and return the copy to stock. False if that poster was deleted since."""
     row = get_request(conn, request_id)
     if row["status"] != "given":
         raise RequestError("That request wasn't marked as given.")
+    if row["received_at"]:
+        raise RequestError("The person already confirmed they received it, so it can't be undone.")
     restored = False
     if row["given_variant_id"] is not None:
         restored = conn.execute("UPDATE poster_variants SET copies = copies + 1 WHERE id = ?",
@@ -155,7 +210,8 @@ def undo_give(conn, request_id: int) -> bool:
     return restored
 
 
-def add_title_request(conn, user_id: int, title: str, kind: str, tmdb_id=None, release_date=None, poster_path=None) -> int:
+def add_title_request(conn, user_id: int, title: str, kind: str, tmdb_id=None, release_date=None, poster_path=None,
+                      created_at=None) -> int:
     """Ask for a poster of a title that isn't in the inventory. Creates no movie record.
     With a tmdb_id the request is matched to that TMDB title, so it can be connected automatically when the title is added."""
     title = " ".join(title.split())
@@ -172,8 +228,9 @@ def add_title_request(conn, user_id: int, title: str, kind: str, tmdb_id=None, r
                        AND ((tmdb_id = ? AND ? IS NOT NULL) OR title = ? COLLATE NOCASE)""",
                     (user_id, kind, tmdb_id, tmdb_id, title)).fetchone():
         raise RequestError("Already asked for that title. It's waiting for a manager.")
-    return conn.execute("INSERT INTO title_requests (user_id, title, tmdb_id, release_date, poster_path, kind) VALUES (?, ?, ?, ?, ?, ?)",
-                        (user_id, title, tmdb_id, release_date or None, poster_path or None, kind)).lastrowid
+    return conn.execute("INSERT INTO title_requests (user_id, title, tmdb_id, release_date, poster_path, kind, created_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))",
+                        (user_id, title, tmdb_id, release_date or None, poster_path or None, kind, created_at)).lastrowid
 
 
 def adopt_title_requests(conn, movie_id: int, title: str, tmdb_id=None) -> int:
@@ -243,7 +300,7 @@ def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, 
         where += " AND r.user_id = ?"
         args.append(user_id)
     rows = conn.execute(
-        f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at,
+        f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at, r.received_at,
                    u.display_name, u.active, m.title,
                    asked.name AS design_name, given.name AS given_name
             FROM poster_requests r

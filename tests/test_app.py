@@ -598,6 +598,7 @@ def test_only_managers_hand_posters_over_and_stock_changes(manager):
     assert manager.post(f"/requests/{request_id}/undo").status_code == 403
 
     sign_in_as_boss(manager)
+    manager.post(f"/movies/{movie_id}/dates", data={"release_date": "2000-01-01", "pull_date": "2000-02-01"})     # posters go out on or after the pull date
     page = manager.get("/requests/active").text
     variant_id = re.search(r'<option value="(\d+)"(?: selected)?>Teaser \(2 left\)', page).group(1)
     manager.post(f"/requests/{request_id}/give", data={"variant_id": variant_id})
@@ -620,7 +621,7 @@ def test_people_can_only_cancel_their_own_requests(manager):
     assert "Nobody is in line for a one-sheet poster" in manager.get(f"/movies/{movie_id}").text
 
 
-def test_a_manager_can_add_someone_to_a_line_and_deactivating_removes_them(manager):
+def test_an_admin_can_add_someone_to_a_line_and_deactivating_removes_them(manager):
     movie_id = stocked_movie(manager)
     make_crew(manager, "ann", "Ann")
     ann_id = crew_ids(manager)["Ann"]
@@ -1206,3 +1207,117 @@ def test_a_photo_with_no_saved_picture_still_adds_the_movie(manager, fake_google
     done = manager.post("/movies/add", data={"tmdb_id": "9", "title": "Odd Movie", "photo_image": ["https://x.example/a.jpg"], "copies": "1"})
     page = manager.get(done.headers["location"]).text
     assert "Odd Movie" in page and "no picture was saved" in page
+
+
+# ---------- requests entered by an admin for other people, with a past date ----------
+
+def test_an_admin_can_enter_a_past_request_for_someone_else(manager):
+    movie_id = stocked_movie(manager, title="Old Favorite", one_sheets=1, shelters=None)
+    make_crew(manager, "sam", "Sam")
+    make_crew(manager, "kim", "Kim")
+    ids = crew_ids(manager)
+    page = manager.get(f"/requests/new?movie_id={movie_id}").text
+    assert 'name="request_date"' in page and 'name="for_user"' in page
+    # Sam asks through the app now; Kim asked on paper last year and is entered afterwards by the admin.
+    manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "variant_id": "", "for_user": ids["Sam"]})
+    done = manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "variant_id": "", "for_user": ids["Kim"],
+                                           "request_date": "2025-03-01T10:30"})
+    assert done.status_code == 303
+    active = manager.get("/requests/active").text
+    assert active.index("Kim") < active.index("Sam")                    # the older date holds the better place
+    assert "Dated 2025-03-01 10:30" in active                            # the confirmation message
+    assert "dated 2025-03-01" in manager.get("/activity").text
+
+
+def test_request_dates_are_checked_and_admin_only(manager):
+    movie_id = stocked_movie(manager, title="Dates", shelters=None)
+    make_crew(manager, "sam", "Sam")
+    ids = crew_ids(manager)
+    for bad, words in (("2999-01-01T09:00", "future"), ("1990-01-01T09:00", "too far back"), ("yesterday", "isn't a valid")):
+        manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "for_user": ids["Sam"], "request_date": bad})
+        assert words in manager.get(f"/requests/new?movie_id={movie_id}").text
+    manager.post("/users", data={"username": "mia", "display_name": "Mia", "role": "manager", "email": ""})
+    temp = re.search(r"Temporary password: (\w+)", manager.get("/users").text).group(1)
+    sign_in_as(manager, "mia", temp)
+    manager.post("/password", data={"current": temp, "new": "mia-own-pass", "confirm": "mia-own-pass"})
+    page = manager.get(f"/requests/new?movie_id={movie_id}").text
+    assert 'name="for_user"' not in page and 'name="request_date"' not in page            # managers can neither add people nor backdate
+    assert manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "for_user": ids["Sam"]}).status_code == 403
+    assert manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "request_date": "2025-01-01T09:00"}).status_code == 403
+    assert manager.post("/requests/title", data={"title": "X", "kind": "one_sheet", "for_user": ids["Sam"]}).status_code == 403
+    assert "Sam" not in manager.get("/requests/active").text
+    assert manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet"}).status_code == 303          # asking for yourself is fine
+
+
+def test_an_admin_can_enter_a_past_request_for_a_title_not_in_inventory(manager, monkeypatch):
+    make_crew(manager, "sam", "Sam")
+    sam = crew_ids(manager)["Sam"]
+    monkeypatch.setattr(tmdb, "search_movies", lambda q: [{"tmdb_id": 55, "title": "Missing Film", "release_date": "2020-01-01",
+                                                          "popularity": 1, "poster_path": ""}])
+    monkeypatch.setattr(tmdb, "get_key", lambda: "k")
+    page = manager.get(f"/requests/title?q=missing&for_user={sam}&request_date=2024-05-05T12:00").text
+    assert 'name="request_date" value="2024-05-05T12:00"' in page
+    done = manager.post("/requests/title", data={"title": "Missing Film", "tmdb_id": "55", "kind": "one_sheet",
+                                                 "for_user": sam, "request_date": "2024-05-05T12:00"})
+    assert done.status_code == 303
+    assert "Missing Film" in manager.get("/requests/active").text
+    manager.post("/movies/add", data={"title": "Missing Film", "tmdb_id": "55", "release_date": ""})   # adding the title connects the request and keeps the old date
+    movie_id = int(re.search(r"/movies/(\d+)", manager.get("/").text).group(1))
+    with db() as conn:
+        row = conn.execute("SELECT user_id, created_at FROM poster_requests WHERE movie_id = ?", (movie_id,)).fetchone()
+    assert row is not None and row["user_id"] == int(sam) and row["created_at"].startswith("2024-05-0")
+
+
+def test_the_active_page_blocks_giving_before_the_pull_date(manager):
+    movie_id = stocked_movie(manager, one_sheets=2, shelters=None)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    page = manager.get("/requests/active").text
+    assert "Can't be given yet" in page and "No pull date is set" in page and "Mark as given" not in page
+    request_id = int(re.search(r"/requests/(\d+)/cancel", page).group(1))
+    manager.post(f"/requests/{request_id}/give", data={"variant_id": "1"})                  # a forced request is refused too
+    assert "on or after the pull date" in manager.get("/requests/active").text or "No pull date" in manager.get("/requests/active").text
+    assert "Already given" not in manager.get(f"/movies/{movie_id}").text
+    manager.post(f"/movies/{movie_id}/dates", data={"release_date": "2000-01-01", "pull_date": "2999-01-01"})
+    assert "(2999-01-01)" in manager.get("/requests/active").text
+    manager.post(f"/movies/{movie_id}/dates", data={"release_date": "2000-01-01", "pull_date": "2000-02-01"})
+    assert "Mark as given" in manager.get("/requests/active").text
+
+
+# ---------- notifications ----------
+
+def test_a_person_is_told_when_a_poster_is_ready_and_confirms_receiving_it(manager):
+    movie_id = stocked_movie(manager, one_sheets=1, shelters=None)
+    ann = make_crew(manager, "ann", "Ann")
+    manager.post(f"/movies/{movie_id}/dates", data={"release_date": "2000-01-01", "pull_date": "2000-02-01"})
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    home = manager.get("/").text
+    assert 'href="/notifications"' in home and 'class="badge"' in home
+    page = manager.get("/notifications").text
+    assert "Ready for you" in page and "Big Movie" in page and "Accept" not in page
+    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get("/requests").text).group(1))
+
+    sign_in_as_boss(manager)
+    assert 'class="badge"' not in manager.get("/").text                       # nothing for the admin
+    variant_id = re.search(r'<option value="(\d+)"(?: selected)?>Teaser', manager.get("/requests/active").text).group(1)
+    manager.post(f"/requests/{request_id}/give", data={"variant_id": variant_id})
+    assert "Given, waiting for the person to confirm" in manager.get("/requests/active").text
+    assert "Big Movie" not in manager.get("/requests/history").text           # not archived until it is confirmed
+
+    sign_in_as(manager, "ann")
+    page = manager.get("/notifications").text
+    assert "Confirm you received it" in page and "Accept, I received it" in page and "Ready for you" not in page
+    assert "Confirm you received it" in manager.get("/requests").text
+    sign_in_as_boss(manager)
+    assert manager.post(f"/notifications/{request_id}/accept").status_code == 303          # not the admin's request
+    assert "Given, waiting" in manager.get("/requests/active").text
+    sign_in_as(manager, "ann")
+    manager.post(f"/notifications/{request_id}/accept")
+    done = manager.get("/notifications").text
+    assert "moved to Request History" in done and "caught up" in done and 'class="badge"' not in manager.get("/").text
+    assert "Big Movie" in manager.get("/requests/history").text
+    assert "You haven't asked for any posters yet" in manager.get("/requests").text          # it left her own list
+    sign_in_as_boss(manager)
+    assert "Given, waiting" not in manager.get("/requests/active").text
+    assert manager.post(f"/requests/{request_id}/undo").status_code == 303
+    assert "Big Movie" in manager.get("/requests/history").text                              # still archived: confirmed ones can't be undone

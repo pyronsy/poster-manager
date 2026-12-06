@@ -2,6 +2,7 @@
 from datetime import date, timedelta
 
 from . import cases, config, planner
+from .db import log
 from .status import parse_date, run_status
 
 
@@ -90,6 +91,34 @@ def shortages(conn, layout_id: int) -> list:
            GROUP BY v.id HAVING COUNT(*) > v.copies
            ORDER BY m.title""", (layout_id,))
     return [dict(r) for r in rows]
+
+
+def auto_pull_dates(conn, today=None) -> list:
+    """Set the pull date of a movie that has opened and has dropped off the layouts.
+
+    A movie with no pull date, whose opening date has come, and that was on a locked layout, gets as its pull date the first
+    locked week after that where it isn't on the layout any more (that week's Monday), as long as this is on or after
+    its opening date. Dates a person has set are never changed. Returns [(movie_id, title, pull_date)] for what changed."""
+    today = (today or date.today()).isoformat()
+    changed = []
+    for movie in conn.execute(
+            "SELECT id, title, release_date FROM movies WHERE pull_date IS NULL AND release_date IS NOT NULL AND release_date <= ?",
+            (today,)).fetchall():
+        last = conn.execute(
+            """SELECT MAX(l.week_start) FROM layouts l JOIN layout_slots s ON s.layout_id = l.id
+               JOIN poster_variants v ON v.id = s.variant_id
+               WHERE v.movie_id = ? AND l.locked = 1 AND l.week_start <= ?""", (movie["id"], today)).fetchone()[0]
+        if last is None:
+            continue
+        gone = conn.execute("SELECT MIN(week_start) FROM layouts WHERE locked = 1 AND week_start > ? AND week_start <= ?",
+                            (last, today)).fetchone()[0]
+        if gone is None or gone < movie["release_date"]:
+            continue
+        conn.execute("UPDATE movies SET pull_date = ? WHERE id = ? AND pull_date IS NULL", (gone, movie["id"]))
+        log(conn, {"id": None, "username": "system"}, "auto_pull_date",
+            f"{movie['title']}: pull date set to {gone}, the first locked week it was no longer on the layout")
+        changed.append((movie["id"], movie["title"], gone))
+    return changed
 
 
 def build_view(conn, layout, reference: date) -> dict:

@@ -19,7 +19,9 @@
     <td data-label="Asked">{{ r.created_at[:10] }}</td>
     <td data-label="Status">{% if r.gets %}<span class="pill ok">Gets one</span>{% else %}<span class="pill short">Short</span>{% endif %}</td>
     <td data-label="Actions">
-      {% if r.options %}
+      {% if r.give_block %}
+      <span class="muted">Can't be given yet. {{ r.give_block }}</span>
+      {% elif r.options %}
       <form method="post" action="/requests/{{ r.id }}/give" class="inline">
         <select name="variant_id" aria-label="Poster to give {{ r.display_name }}">
           {% for v in r.options %}<option value="{{ v.id }}"{% if v.id == r.pick %} selected{% endif %}>{{ v.name }} ({{ v.copies }} left)</option>{% endfor %}
@@ -44,6 +46,26 @@
   </tbody>
 </table>
 <p class="muted">{{ rows|length }} waiting.</p>
+{% endif %}
+
+{% if unconfirmed %}
+<h2>Given, waiting for the person to confirm</h2>
+<p class="muted">These were handed over. The person presses Accept in their Notifications to confirm, which moves the request to Request History. Undo returns the copy to stock if you marked the wrong one.</p>
+<table>
+  <thead><tr><th>Given</th><th>Movie</th><th>Poster</th><th>Design given</th><th>Person</th><th></th></tr></thead>
+  <tbody>
+  {% for r in unconfirmed %}
+  <tr>
+    <td data-label="Given">{{ (r.resolved_at or '')[:10] }}</td>
+    <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+    <td data-label="Poster">{{ r.kind_label }}</td>
+    <td data-label="Design given">{{ r.given_name or 'Design since removed' }}</td>
+    <td data-label="Person">{{ r.display_name }}</td>
+    <td data-label=""><form method="post" action="/requests/{{ r.id }}/undo" class="inline"><button>Undo</button></form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
 {% endif %}
 
 <h2>Titles not in inventory</h2>

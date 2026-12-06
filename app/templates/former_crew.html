@@ -30,7 +30,7 @@
       <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
       <td data-label="Poster">{{ r.kind_label }}</td>
       <td data-label="Design">{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
-      <td data-label="Outcome">{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
+      <td data-label="Outcome">{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% if r.received_at %}, received {{ r.received_at[:10] }}{% else %}, not confirmed yet{% endif %}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>

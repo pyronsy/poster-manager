@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS poster_requests (
   status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'given', 'cancelled')),
   given_variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  resolved_at TEXT
+  resolved_at TEXT,
+  received_at TEXT          -- when the person confirmed they got a given poster; that moves the request to the archive
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_request
   ON poster_requests (movie_id, user_id, kind) WHERE status IN ('waiting', 'given');

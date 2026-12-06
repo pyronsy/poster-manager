@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block content %}
+<h1>Notifications</h1>
+
+{% if confirm %}
+<h2>Confirm you received it</h2>
+<p class="muted">A manager marked these as given to you. Press <strong>Accept</strong> once you have the poster. Accepted requests move to Request History.</p>
+<ul class="request-list">
+  {% for n in confirm %}
+  <li>
+    <strong>{{ n.title }}</strong>, {{ n.kind_label|lower }}{% if n.design %}, {{ n.design }}{% endif %}.
+    Given {{ n.when }}.
+    <form method="post" action="/notifications/{{ n.id }}/accept" class="inline"><button class="primary">Accept, I received it</button></form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if ready %}
+<h2>Ready for you</h2>
+<p class="muted">The pull date has come and there is a poster for you. Ask a manager to hand it over. You will get a confirmation here afterwards.</p>
+<ul class="request-list">
+  {% for n in ready %}
+  <li><a href="/movies/{{ n.movie_id }}">{{ n.title }}</a>, {{ n.kind_label|lower }}{% if n.design %}, {{ n.design }}{% endif %}
+    <span class="pill ok">Ready</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if not confirm and not ready %}
+<p class="empty">You're all caught up. When a poster you asked for is ready, it shows up here.</p>
+{% endif %}
+{% endblock %}

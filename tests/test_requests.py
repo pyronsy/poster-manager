@@ -70,7 +70,7 @@ def fresh_db():
         for name in ("ann", "bo", "cy"):
             conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'crew', 'x')",
                          (name, name.title()))
-        conn.execute("INSERT INTO movies (title) VALUES ('Big Movie')")
+        conn.execute("INSERT INTO movies (title, pull_date) VALUES ('Big Movie', '2000-01-01')")
         conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Teaser', 'one_sheet', 3)")
         conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Final', 'one_sheet', 0)")
         conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Huge', 'bus_shelter', 1)")
@@ -303,3 +303,124 @@ def test_listing_can_be_limited_to_one_person():
         pr.add_request(conn, 1, 2, "one_sheet")
         mine = pr.listing(conn, ("waiting", "given", "cancelled"), user_id=2)
         assert [r["display_name"] for r in mine] == ["Bo"]
+
+
+def test_an_older_request_date_moves_a_request_up_the_line():
+    db_path().unlink(missing_ok=True)
+    init_db()
+    with db() as conn:
+        for name in ("a", "b"):
+            conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'crew', 'x')", (name, name))
+        conn.execute("INSERT INTO movies (title) VALUES ('Movie')")
+        conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'v', 'one_sheet', 1)")
+        pr.add_request(conn, 1, 1, "one_sheet")                                   # asked today, through the app
+        pr.add_request(conn, 1, 2, "one_sheet", None, "2025-03-01 10:00:00")      # asked on paper last year
+        line = pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]
+        assert [r["user_id"] for r in line] == [2, 1] and [r["gets"] for r in line] == [True, False]
+        pr.add_title_request(conn, 1, "Not Here Yet", "one_sheet", None, None, None, "2024-01-02 09:00:00")
+        assert conn.execute("SELECT created_at FROM title_requests").fetchone()[0] == "2024-01-02 09:00:00"
+        conn.execute("INSERT INTO movies (title) VALUES ('Not Here Yet')")
+        assert pr.adopt_title_requests(conn, 2, "Not Here Yet") == 1
+        assert conn.execute("SELECT created_at FROM poster_requests WHERE movie_id = 2").fetchone()[0] == "2024-01-02 09:00:00"
+
+
+def test_posters_are_only_given_on_or_after_the_pull_date():
+    from datetime import date, timedelta
+    with fresh_db() as conn:
+        request_id = pr.add_request(conn, 1, 1, "one_sheet")
+        today, tomorrow = date.today(), date.today() + timedelta(days=1)
+        conn.execute("UPDATE movies SET pull_date = NULL WHERE id = 1")
+        expect_error(lambda: pr.give(conn, request_id, 1), "No pull date")
+        conn.execute("UPDATE movies SET pull_date = ? WHERE id = 1", (tomorrow.isoformat(),))
+        expect_error(lambda: pr.give(conn, request_id, 1), f"on or after the pull date ({tomorrow.isoformat()})")
+        assert conn.execute("SELECT copies FROM poster_variants WHERE id = 1").fetchone()[0] == 3     # nothing changed
+        conn.execute("UPDATE movies SET pull_date = ? WHERE id = 1", (today.isoformat(),))
+        pr.give(conn, request_id, 1)                                                                    # the pull date itself is allowed
+        assert conn.execute("SELECT copies FROM poster_variants WHERE id = 1").fetchone()[0] == 2
+    assert pr.give_block("2000-01-01") is None and "No pull date" in pr.give_block("") and "No pull date" in pr.give_block("junk")
+
+
+def test_a_title_that_leaves_the_locked_layouts_gets_its_pull_date():
+    from app import layouts
+    from datetime import date
+    with fresh_db() as conn:
+        conn.execute("UPDATE movies SET release_date = '2026-01-01', pull_date = NULL WHERE id = 1")
+        case = conn.execute("SELECT id FROM cases LIMIT 1").fetchone()
+        if case is None:
+            conn.execute("INSERT INTO cases (area, position) VALUES ('inside', 1)")
+            case = conn.execute("SELECT id FROM cases LIMIT 1").fetchone()
+        def week(start, locked, variant):
+            lid = conn.execute("INSERT INTO layouts (week_start, locked) VALUES (?, ?)", (start, locked)).lastrowid
+            conn.execute("INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (?, ?, ?)", (lid, case["id"], variant))
+        week("2026-02-02", 1, 1)       # on the layout
+        week("2026-02-09", 1, 1)       # still on it
+        today = date(2026, 3, 1)
+        assert layouts.auto_pull_dates(conn, today) == []                         # nothing has dropped off yet
+        week("2026-02-16", 0, None)    # a draft week without it doesn't count
+        assert layouts.auto_pull_dates(conn, today) == []
+        conn.execute("UPDATE layouts SET locked = 1 WHERE week_start = '2026-02-16'")
+        week("2026-02-23", 1, None)
+        assert layouts.auto_pull_dates(conn, today) == [(1, "Big Movie", "2026-02-16")]
+        assert conn.execute("SELECT pull_date FROM movies WHERE id = 1").fetchone()[0] == "2026-02-16"
+        assert layouts.auto_pull_dates(conn, today) == []                         # done once
+        assert "auto_pull_date" in conn.execute("SELECT group_concat(action) FROM audit_log").fetchone()[0]
+        # a date a person set is never replaced
+        conn.execute("UPDATE movies SET pull_date = '2026-05-05' WHERE id = 1")
+        assert layouts.auto_pull_dates(conn, today) == [] and conn.execute("SELECT pull_date FROM movies").fetchone()[0] == "2026-05-05"
+
+
+def test_the_pull_date_waits_for_the_opening_date_and_for_a_later_week():
+    from app import layouts
+    from datetime import date
+    with fresh_db() as conn:
+        conn.execute("INSERT INTO cases (area, position) VALUES ('inside', 1)")
+        case = conn.execute("SELECT id FROM cases LIMIT 1").fetchone()
+        def week(start, variant):
+            lid = conn.execute("INSERT INTO layouts (week_start, locked) VALUES (?, 1)", (start,)).lastrowid
+            conn.execute("INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (?, ?, ?)", (lid, case["id"], variant))
+        week("2026-02-02", 1); week("2026-02-09", None)
+        conn.execute("UPDATE movies SET release_date = '2026-03-20', pull_date = NULL WHERE id = 1")      # opens after it left the layouts
+        assert layouts.auto_pull_dates(conn, date(2026, 4, 1)) == []
+        conn.execute("UPDATE movies SET release_date = '2026-02-05'")
+        assert layouts.auto_pull_dates(conn, date(2026, 2, 8)) == []                                     # the week it leaves hasn't started
+        assert layouts.auto_pull_dates(conn, date(2026, 2, 9)) == [(1, "Big Movie", "2026-02-09")]
+
+
+def test_notifications_follow_a_poster_from_ready_to_received():
+    from datetime import date, timedelta
+    with fresh_db() as conn:
+        first = pr.add_request(conn, 1, 1, "one_sheet")
+        second = pr.add_request(conn, 1, 2, "one_sheet")
+        conn.execute("UPDATE poster_variants SET copies = 1 WHERE id = 1")
+        conn.execute("UPDATE movies SET pull_date = ? WHERE id = 1", ((date.today() + timedelta(days=3)).isoformat(),))
+        assert pr.notifications_for(conn, 1) == {"ready": [], "confirm": []}                  # before the pull date nothing is ready
+        conn.execute("UPDATE movies SET pull_date = ? WHERE id = 1", (date.today().isoformat(),))
+        mine = pr.notifications_for(conn, 1)
+        assert [n["id"] for n in mine["ready"]] == [first] and mine["ready"][0]["design"] == "Teaser"
+        assert pr.notifications_for(conn, 2) == {"ready": [], "confirm": []}                  # second in line, only one copy: short
+        pr.give(conn, first, 1)
+        after = pr.notifications_for(conn, 1)
+        assert after["ready"] == [] and [n["id"] for n in after["confirm"]] == [first]
+        expect_error(lambda: pr.receive(conn, first, 2), "belongs to someone else")
+        expect_error(lambda: pr.receive(conn, second, 2), "hasn't been marked as given")
+        pr.receive(conn, first, 1)
+        assert pr.notifications_for(conn, 1) == {"ready": [], "confirm": []}
+        expect_error(lambda: pr.receive(conn, first, 1), "already confirmed")
+        expect_error(lambda: pr.undo_give(conn, first), "can't be undone")
+        archive = [r for r in pr.listing(conn, ("given",)) if r["received_at"]]
+        assert [r["id"] for r in archive] == [first]
+
+
+def test_posters_given_before_confirmations_existed_go_to_the_archive():
+    import sqlite3
+    db_path().unlink(missing_ok=True)
+    init_db()
+    with db() as conn:
+        conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES ('a', 'A', 'crew', 'x')")
+        conn.execute("INSERT INTO movies (title) VALUES ('Old')")
+        conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, status, resolved_at) VALUES (1, 1, 'one_sheet', 'given', '2025-01-01 10:00:00')")
+        conn.execute("ALTER TABLE poster_requests DROP COLUMN received_at")
+    init_db()                                                         # the upgrade adds the column and archives what was already given
+    with db() as conn:
+        assert conn.execute("SELECT received_at FROM poster_requests").fetchone()[0] == "2025-01-01 10:00:00"
+        assert pr.notifications_for(conn, 1) == {"ready": [], "confirm": []}

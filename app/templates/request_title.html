@@ -5,6 +5,14 @@
 <h1>Request a title that isn't in inventory</h1>
 <form method="get" action="/requests/title" class="search">
   <label>Search by title <input name="q" value="{{ q }}" autofocus></label>
+  {% if people %}
+  <label>Request for
+    <select name="for_user">{% for p in people %}<option value="{{ p.id }}"{% if (for_user and p.id|string == for_user) or (not for_user and p.id == user.id) %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}</select></label>
+  {% endif %}
+  {% if user.is_admin %}
+  <label>Date and time it was really asked <span class="muted">(for requests made before this app. Blank means now.)</span>
+    <input type="datetime-local" name="request_date" value="{{ request_date }}"></label>
+  {% endif %}
   <button class="primary">Search</button>
 </form>
 {% if error %}<p class="empty">{{ error }}</p>{% endif %}
@@ -12,6 +20,8 @@
 
 {% for r in results %}
 <form method="post" action="/requests/title" class="result">
+  <input type="hidden" name="for_user" value="{{ for_user }}">
+  <input type="hidden" name="request_date" value="{{ request_date }}">
   <input type="hidden" name="tmdb_id" value="{{ r.tmdb_id }}">
   <input type="hidden" name="title" value="{{ r.title }}">
   <input type="hidden" name="release_date" value="{{ r.release_date }}">
@@ -34,6 +44,8 @@
 <h2>Type it in instead</h2>
 <p class="muted">Use this only if the movie isn't found. It matches by title when a manager adds it.</p>
 <form method="post" action="/requests/title" class="fields">
+  <input type="hidden" name="for_user" value="{{ for_user }}">
+  <input type="hidden" name="request_date" value="{{ request_date }}">
   <label>Title <input name="title" value="{{ q }}" required maxlength="200"></label>
   <label>Poster
     <select name="kind">

@@ -9,6 +9,10 @@
       {% for p in people %}<option value="{{ p.id }}"{% if p.id == user.id %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
     </select></label>
   {% endif %}
+  {% if user.is_admin %}
+  <label>Date and time it was really asked <span class="muted">(only for requests made before this app. Leave blank for now.)</span>
+    <input type="datetime-local" name="request_date"></label>
+  {% endif %}
   <fieldset class="designs">
     <legend>Which {{ q.label|lower }} design do you want?</legend>
     <div class="design-grid">
