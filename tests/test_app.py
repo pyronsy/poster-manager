@@ -347,20 +347,17 @@ def test_suggest_edit_lock_and_unlock_a_week(manager):
     assert "Save changes" in manager.get(week_url).text
 
 
-def test_crew_can_view_but_not_change_layouts(manager):
+def test_layout_and_case_ratings_are_for_managers_only(manager):
     manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "1"})
     week_url = manager.post("/layout/suggest", data={"week": ""}).headers["location"]
+    assert 'href="/layout"' in manager.get("/requests").text and 'href="/ratings"' in manager.get("/requests").text
     sign_in_as_crew(manager)
-    page = manager.get(week_url).text
-    assert "Poster layout" in page and "Save changes" not in page and "Suggest again" not in page
+    page = manager.get("/requests").text
+    assert 'href="/layout"' not in page and 'href="/ratings"' not in page
+    for url in (week_url, "/layout", "/ratings"):
+        assert manager.get(url).status_code in (303, 403)
+    assert manager.post("/ratings", data={"rating_1": "5"}).status_code in (303, 403)
     assert manager.post("/layout/suggest", data={"week": ""}).status_code == 403
-
-
-# ---------- pictures on variants (saved copies) ----------
-
-PNG = b"\x89PNG\r\n\x1a\n" + b"a" * 64
-PNG_TWO = b"\x89PNG\r\n\x1a\n" + b"b" * 64
-LINK = "https://example.com/teaser.png"
 
 
 def stub_download(monkeypatch, pictures):
@@ -548,7 +545,9 @@ def test_crew_can_request_a_poster_and_see_their_place(manager):
     sign_in_as_crew(manager, "sam")
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     page = manager.get(f"/movies/{movie_id}").text
-    assert "(you)" in page and "Gets one" in page and "You've already asked for this poster" in page
+    assert "(you)" in page and "Gets one" in page
+    assert 'action="/requests"' not in page and "/cancel" not in page          # the movie page has no request forms
+    assert "You've already asked for this poster" in manager.get(f"/requests/new?movie_id={movie_id}").text
     overview = manager.get("/requests").text
     assert "Your requests" in overview and "#1 in line, gets one" in overview and "Big Movie" in overview
 
@@ -557,9 +556,9 @@ def test_asking_twice_is_refused(manager):
     movie_id = stocked_movie(manager)
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
-    assert "Already asked" in manager.get("/requests").text
+    assert "Already asked" in manager.get(f"/requests/new?movie_id={movie_id}").text
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "nonsense"})
-    assert "Choose one-sheet or bus shelter" in manager.get("/requests").text
+    assert "Choose one-sheet or bus shelter" in manager.get(f"/requests/new?movie_id={movie_id}").text
 
 
 def test_people_past_the_stock_are_marked_short(manager):
@@ -596,12 +595,12 @@ def test_only_managers_hand_posters_over_and_stock_changes(manager):
     ann = make_crew(manager, "ann", "Ann")
     first_sign_in(manager, "ann", ann)
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
-    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get(f"/movies/{movie_id}").text).group(1))
+    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get("/requests").text).group(1))
     assert manager.post(f"/requests/{request_id}/give", data={"variant_id": "1"}).status_code == 403
     assert manager.post(f"/requests/{request_id}/undo").status_code == 403
 
     sign_in_as_boss(manager)
-    page = manager.get(f"/movies/{movie_id}").text
+    page = manager.get("/requests/active").text
     variant_id = re.search(r'<option value="(\d+)"(?: selected)?>Teaser \(2 left\)', page).group(1)
     manager.post(f"/requests/{request_id}/give", data={"variant_id": variant_id})
     page = manager.get(f"/movies/{movie_id}").text
@@ -615,7 +614,7 @@ def test_people_can_only_cancel_their_own_requests(manager):
     ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
     first_sign_in(manager, "ann", ann)
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
-    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get(f"/movies/{movie_id}").text).group(1))
+    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get("/requests").text).group(1))
     first_sign_in(manager, "bo", bo)
     assert manager.post(f"/requests/{request_id}/cancel").status_code == 403
     sign_in_as(manager, "ann")
@@ -671,3 +670,38 @@ def test_submitting_a_request_returns_to_the_main_request_page(manager):
     assert response.status_code == 303 and response.headers["location"] == "/requests"
     page = manager.get("/requests").text
     assert "Add a new title" in page and 'href="/movies/add"' in page
+
+
+def test_crew_only_see_their_own_name_in_request_lines(manager):
+    movie_id = stocked_movie(manager)
+    ann = make_crew(manager, "ann", "Ann")
+    bo = make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    first_sign_in(manager, "bo", bo)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    page = manager.get(f"/movies/{movie_id}").text
+    assert "Bo (you)" in page and "Another crew member" in page
+    assert "Ann" not in page.replace("Another", "")
+    sign_in_as_boss(manager)
+    page = manager.get(f"/movies/{movie_id}").text
+    assert "Ann" in page and "Bo" in page and "Another crew member" not in page
+
+
+def test_requests_are_made_and_managed_only_on_the_request_tabs(manager):
+    movie_id = stocked_movie(manager)
+    sign_in_as_crew(manager, "sam")
+    page = manager.get(f"/requests/new?movie_id={movie_id}").text
+    assert 'action="/requests"' in page and "Any design" in page
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"},
+                 headers={"referer": f"http://testserver/requests/new?movie_id={movie_id}"})
+    own = manager.get("/requests").text
+    assert "Change design" in own and "/cancel" in own
+    movie_page = manager.get(f"/movies/{movie_id}").text
+    assert "Active requests" in movie_page and "<form method=\"post\" action=\"/requests" not in movie_page
+    request_id = int(re.search(r"/requests/(\d+)/cancel", own).group(1))
+    # a manager's actions send them back to the tab they came from
+    sign_in_as_boss(manager)
+    response = manager.post(f"/requests/{request_id}/design", data={"variant_id": ""},
+                            headers={"referer": "http://testserver/requests/active"})
+    assert response.headers["location"] == "/requests/active"

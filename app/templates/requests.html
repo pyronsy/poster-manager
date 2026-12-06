@@ -11,11 +11,21 @@
 <ul class="request-list">
   {% for r in mine %}
   <li>
-    <a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a>, {{ r.kind_label|lower }}{% if r.design_name %}, {{ r.design_name }}{% else %}, any design{% endif %}
+    <a href="/movies/{{ r.movie_id }}">{{ r.title }}</a>, {{ r.kind_label|lower }}{% if r.design_name %}, {{ r.design_name }}{% else %}, any design{% endif %}
     {% if r.status == 'given' %}<span class="pill ok">Given</span>
     {% elif r.gets %}<span class="pill ok">#{{ r.position }} in line, gets one</span>
     {% else %}<span class="pill short">#{{ r.position }} in line, not enough left</span>{% endif %}
     {% if r.status == 'waiting' %}
+    <details class="inline-details">
+      <summary>Change design</summary>
+      <form method="post" action="/requests/{{ r.id }}/design" class="inline">
+        <select name="variant_id" aria-label="Design for {{ r.title }}">
+          <option value="">Any design</option>
+          {% for v in r.designs %}<option value="{{ v.id }}"{% if v.id == r.variant_id %} selected{% endif %}>{{ v.name }}</option>{% endfor %}
+        </select>
+        <button>Save</button>
+      </form>
+    </details>
     <form method="post" action="/requests/{{ r.id }}/cancel" class="inline"><button>Cancel</button></form>
     {% endif %}
   </li>
@@ -45,7 +55,7 @@
 <ul class="request-list">
   {% for m in board %}
   <li>
-    <a href="/movies/{{ m.id }}#requests">{{ m.title }}</a> <span class="pill">{{ m.status_label }}</span>
+    <a href="/movies/{{ m.id }}">{{ m.title }}</a> <span class="pill">{{ m.status_label }}</span>
     {% for k in m.kinds %}
     <span class="muted">{{ k.label }}: {{ k.waiting }} waiting, {{ k.stock }} in stock</span>
     {% if k.short %}<span class="pill short">{{ k.short }} short</span>{% endif %}

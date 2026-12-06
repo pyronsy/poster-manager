@@ -18,7 +18,7 @@
     {% for r in p.requests %}
     <tr>
       <td>{{ r.created_at[:10] }}</td>
-      <td><a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a></td>
+      <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
       <td>{{ r.kind_label }}</td>
       <td>{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
       <td>{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>

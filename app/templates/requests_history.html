@@ -7,15 +7,16 @@
 <p class="empty">No posters have been given yet.</p>
 {% else %}
 <table>
-  <thead><tr><th>Given</th><th>Movie</th><th>Poster</th><th>Design given</th><th>Person</th></tr></thead>
+  <thead><tr><th>Given</th><th>Movie</th><th>Poster</th><th>Design given</th><th>Person</th>{% if user.role == 'manager' %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% for r in rows %}
   <tr>
     <td>{{ (r.resolved_at or '')[:10] }}</td>
-    <td><a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a></td>
+    <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
     <td>{{ r.kind_label }}</td>
     <td>{{ r.given_name or 'Design since removed' }}</td>
     <td>{{ r.display_name }}{% if not r.active %} <span class="pill off">Former crew</span>{% endif %}</td>
+    {% if user.role == 'manager' %}<td><form method="post" action="/requests/{{ r.id }}/undo" class="inline"><button>Undo</button></form></td>{% endif %}
   </tr>
   {% endfor %}
   </tbody>

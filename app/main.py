@@ -292,15 +292,12 @@ def add_movie(request: Request, title: str = Form(...), release_date: str = Form
     return go(f"/movies/{movie_id}")
 
 
-@app.get("/movies/{movie_id}")
-def movie_detail(request: Request, movie_id: int, user=Depends(require_user)):
-    with db() as conn:
-        movie = get_movie(conn, movie_id)
+def request_lines_for(conn, movie_id: int, user, variants=None) -> list:
+    """One line per poster kind for a movie: who is waiting (ranked), who was given one, and the designs available."""
+    if variants is None:
         variants = [dict(r) for r in conn.execute(
             "SELECT * FROM poster_variants WHERE movie_id = ? ORDER BY kind, name", (movie_id,))]
-        queues = poster_requests.queues_for(conn, movie_id)
-        people = [dict(r) for r in conn.execute(
-            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")]
+    queues = poster_requests.queues_for(conn, movie_id)
     by_id = {v["id"]: v for v in variants}
     lines = []
     for kind in poster_requests.KINDS:
@@ -316,7 +313,17 @@ def movie_detail(request: Request, movie_id: int, user=Depends(require_user)):
             "designs": [v for v in variants if v["kind"] == kind],
             "options": [v for v in variants if v["kind"] == kind and v["copies"] > 0],
         })
-    return render(request, "movie.html", user, movie=movie, variants=variants, request_lines=lines, people=people)
+    return lines
+
+
+@app.get("/movies/{movie_id}")
+def movie_detail(request: Request, movie_id: int, user=Depends(require_user)):
+    with db() as conn:
+        movie = get_movie(conn, movie_id)
+        variants = [dict(r) for r in conn.execute(
+            "SELECT * FROM poster_variants WHERE movie_id = ? ORDER BY kind, name", (movie_id,))]
+        lines = request_lines_for(conn, movie_id, user, variants)
+    return render(request, "movie.html", user, movie=movie, variants=variants, request_lines=lines)
 
 
 @app.post("/movies/{movie_id}/dates")
@@ -629,7 +636,7 @@ def setup_cases_skip(request: Request, user=Depends(require_manager)):
 # ---------- case ratings (everyone) ----------
 
 @app.get("/ratings")
-def ratings_page(request: Request, user=Depends(require_user)):
+def ratings_page(request: Request, user=Depends(require_manager)):
     with db() as conn:
         summary = cases.rating_summary(conn)
         mine = cases.user_ratings(conn, user["id"])
@@ -641,7 +648,7 @@ def ratings_page(request: Request, user=Depends(require_user)):
 
 
 @app.post("/ratings")
-async def ratings_save(request: Request, user=Depends(require_user)):
+async def ratings_save(request: Request, user=Depends(require_manager)):
     form = await request.form()
     saved = 0
     with db() as conn:
@@ -668,7 +675,7 @@ def layout_url(start: date) -> str:
 
 
 @app.get("/layout")
-def layout_page(request: Request, week: str = "", user=Depends(require_user)):
+def layout_page(request: Request, week: str = "", user=Depends(require_manager)):
     start = layouts.monday_of(week)
     view = {}
     with db() as conn:
@@ -752,7 +759,8 @@ def requests_page(request: Request, user=Depends(require_user)):
         movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, release_date, pull_date FROM movies")}
         people = [dict(r) for r in conn.execute(
             "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")]
-        design_names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM poster_variants")}
+        all_designs = [dict(r) for r in conn.execute("SELECT id, movie_id, kind, name FROM poster_variants ORDER BY name COLLATE NOCASE")]
+    design_names = {v["id"]: v["name"] for v in all_designs}
     mine, board = [], {}
     for (movie_id, kind), queue in queues.items():
         movie = movies.get(movie_id)
@@ -763,6 +771,7 @@ def requests_page(request: Request, user=Depends(require_user)):
             if entry["user_id"] == user["id"]:
                 mine.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
                              "design_name": design_names.get(entry["variant_id"]), "status": "waiting",
+                             "designs": [v for v in all_designs if v["movie_id"] == movie_id and v["kind"] == kind],
                              "order": (STATUS_ORDER.index(status), movie["title"].lower())})
         for entry in queue["given"]:
             if entry["user_id"] == user["id"]:
@@ -783,7 +792,22 @@ def requests_page(request: Request, user=Depends(require_user)):
 @app.get("/requests/active")
 def active_requests(request: Request, user=Depends(require_manager)):
     with db() as conn:
-        rows = poster_requests.listing(conn, ("waiting",), order="m.title COLLATE NOCASE, r.kind, u.priority, r.created_at, r.id")
+        queues = poster_requests.queues_for(conn)
+        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title FROM movies")}
+        variants = [dict(r) for r in conn.execute("SELECT * FROM poster_variants ORDER BY name COLLATE NOCASE")]
+    rows = []
+    for (movie_id, kind), queue in queues.items():
+        movie = movies.get(movie_id)
+        if movie is None:
+            continue
+        designs = [v for v in variants if v["movie_id"] == movie_id and v["kind"] == kind]
+        names = {v["id"]: v["name"] for v in designs}
+        for entry in queue["waiting"]:
+            rows.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
+                         "design_name": names.get(entry["variant_id"]), "designs": designs,
+                         "options": [v for v in designs if v["copies"] > 0],
+                         "pick": entry["gets_variant_id"] or entry["variant_id"]})
+    rows.sort(key=lambda r: (r["title"].lower(), r["kind"], r["position"]))
     return render(request, "requests_active.html", user, rows=rows)
 
 
@@ -806,9 +830,16 @@ def former_crew(request: Request, user=Depends(require_manager)):
 
 
 @app.get("/requests/new")
-def new_request(movie_id: int = 0, user=Depends(require_user)):
-    """The 'Ask for a poster' box on the Requests page: go to that movie's page, where the designs are shown."""
-    return go(f"/movies/{movie_id}#requests") if movie_id else go("/requests")
+def new_request(request: Request, movie_id: int = 0, user=Depends(require_user)):
+    """Pick a design for one movie. This is where all poster requests are made."""
+    if not movie_id:
+        return go("/requests")
+    with db() as conn:
+        movie = get_movie(conn, movie_id)
+        lines = request_lines_for(conn, movie_id, user)
+        people = [dict(r) for r in conn.execute(
+            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")] if user["role"] == "manager" else None
+    return render(request, "request_new.html", user, movie=movie, request_lines=lines, people=people)
 
 
 @app.post("/requests")
@@ -816,8 +847,7 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
                    for_user: str = Form(""), user=Depends(require_user)):
     target_id = int(for_user) if user["role"] == "manager" and for_user.strip().isdigit() else user["id"]
     design_id = int(variant_id) if variant_id.strip().isdigit() else None
-    back = request.headers.get("referer", "")
-    destination = f"/movies/{movie_id}#requests" if f"/movies/{movie_id}" in back else "/requests"
+    destination = f"/requests/new?movie_id={movie_id}"        # a failed request stays on the design page
     try:
         with db() as conn:
             movie = get_movie(conn, movie_id)
@@ -840,7 +870,7 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
 def change_request_design(request: Request, request_id: int, variant_id: str = Form(""), user=Depends(require_user)):
     design_id = int(variant_id) if variant_id.strip().isdigit() else None
     with db() as conn:
-        destination = request_destination(conn, request_id)
+        destination = request_destination(request)
         try:
             row = poster_requests.get_request(conn, request_id)
             if row["user_id"] != user["id"] and user["role"] != "manager":
@@ -854,15 +884,20 @@ def change_request_design(request: Request, request_id: int, variant_id: str = F
     return go(destination)
 
 
-def request_destination(conn, request_id: int) -> str:
-    row = conn.execute("SELECT movie_id FROM poster_requests WHERE id = ?", (request_id,)).fetchone()
-    return f"/movies/{row['movie_id']}#requests" if row else "/requests"
+REQUEST_PAGES = ("/requests/active", "/requests/history", "/requests/former-crew", "/requests")
+
+
+def request_destination(request: Request) -> str:
+    """Actions on requests go back to the request tab they were made from."""
+    from urllib.parse import urlparse
+    path = urlparse(request.headers.get("referer", "")).path
+    return path if path in REQUEST_PAGES else "/requests"
 
 
 @app.post("/requests/{request_id}/cancel")
 def cancel_request(request: Request, request_id: int, user=Depends(require_user)):
     with db() as conn:
-        destination = request_destination(conn, request_id)
+        destination = request_destination(request)
         try:
             row = poster_requests.get_request(conn, request_id)
             if row["user_id"] != user["id"] and user["role"] != "manager":
@@ -879,7 +914,7 @@ def cancel_request(request: Request, request_id: int, user=Depends(require_user)
 @app.post("/requests/{request_id}/give")
 def give_request(request: Request, request_id: int, variant_id: int = Form(...), user=Depends(require_manager)):
     with db() as conn:
-        destination = request_destination(conn, request_id)
+        destination = request_destination(request)
         try:
             row, variant = poster_requests.give(conn, request_id, variant_id)
             log(conn, user, "give_poster", f"{row['display_name']}: {row['title']}, {variant['name']}")
@@ -893,7 +928,7 @@ def give_request(request: Request, request_id: int, variant_id: int = Form(...),
 @app.post("/requests/{request_id}/undo")
 def undo_request(request: Request, request_id: int, user=Depends(require_manager)):
     with db() as conn:
-        destination = request_destination(conn, request_id)
+        destination = request_destination(request)
         try:
             row = poster_requests.get_request(conn, request_id)
             restored = poster_requests.undo_give(conn, request_id)

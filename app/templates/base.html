@@ -13,11 +13,11 @@
   <a class="brand" href="/">Poster Manager</a>
   <nav>
     <a href="/">Inventory</a>
-    <a href="/layout">Layout</a>
+    {% if user.role == 'manager' %}<a href="/layout">Layout</a>{% endif %}
     <a href="/requests">Request a Poster</a>
     {% if user.role == 'manager' %}<a href="/requests/active">Active requests</a>{% endif %}
     <a href="/requests/history">Request History</a>
-    <a href="/ratings">Case ratings</a>
+    {% if user.role == 'manager' %}<a href="/ratings">Case ratings</a>{% endif %}
     {% if user.role == 'manager' %}
     <a href="/users">Crew</a>
     <a href="/requests/former-crew">Former crew</a>

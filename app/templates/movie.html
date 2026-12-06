@@ -1,7 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ movie.title }}{% endblock %}
 {% block content %}
-{% from "_request_picker.html" import request_picker with context %}
 <section class="movie-head status-{{ movie.status }}">
   {% if movie.poster_path %}<img src="https://image.tmdb.org/t/p/w185{{ movie.poster_path }}" alt="Poster for {{ movie.title }}">{% endif %}
   <div>
@@ -65,8 +64,8 @@
 </article>
 {% endfor %}
 
-<h2 id="requests">Crew requests</h2>
-<p class="muted">Crew can ask for a poster to take home, and choose which design. Each line is ordered by priority, then by who asked first. People past the number of copies in stock are marked as short.</p>
+<h2 id="requests">Active requests</h2>
+<p class="muted">Who is waiting for this movie's posters. To ask for one, use <a href="/requests/new?movie_id={{ movie.id }}">Request a Poster</a>.</p>
 {% for q in request_lines %}
 <section class="queue">
   <h3>{{ q.label }} posters <span class="muted">{{ q.stock }} in stock</span></h3>
@@ -74,7 +73,7 @@
   <ol class="queue-list">
     {% for r in q.waiting %}
     <li>
-      <span class="who">{{ r.display_name }}{% if r.user_id == user.id %} (you){% endif %}</span>
+      <span class="who">{% if r.user_id == user.id %}{{ r.display_name }} (you){% elif user.role == 'manager' %}{{ r.display_name }}{% else %}Another crew member{% endif %}</span>
       <span class="wants">
         {% if r.design %}
           {% set src = image_src(r.design, movie) %}
@@ -86,55 +85,18 @@
       {% if r.gets %}<span class="pill ok">Gets one</span>
       {% elif r.design and r.design.copies == 0 %}<span class="pill short">None left of {{ r.design.name }}</span>
       {% else %}<span class="pill short">Not enough left</span>{% endif %}
-      <span class="queue-actions">
-        {% if user.role == 'manager' and q.options %}
-        {% set pick = r.gets_variant_id or r.variant_id %}
-        <form method="post" action="/requests/{{ r.id }}/give" class="inline">
-          <select name="variant_id" aria-label="Poster to give {{ r.display_name }}">
-            {% for v in q.options %}<option value="{{ v.id }}"{% if v.id == pick %} selected{% endif %}>{{ v.name }} ({{ v.copies }} left)</option>{% endfor %}
-          </select>
-          <button>Mark as given</button>
-        </form>
-        {% endif %}
-        {% if r.user_id == user.id or user.role == 'manager' %}
-        <details class="inline-details">
-          <summary>Change design</summary>
-          <form method="post" action="/requests/{{ r.id }}/design" class="inline">
-            <select name="variant_id" aria-label="Design for {{ r.display_name }}">
-              <option value="">Any design</option>
-              {% for v in q.designs %}<option value="{{ v.id }}"{% if v.id == r.variant_id %} selected{% endif %}>{{ v.name }}</option>{% endfor %}
-            </select>
-            <button>Save</button>
-          </form>
-        </details>
-        <form method="post" action="/requests/{{ r.id }}/cancel" class="inline"><button>Cancel</button></form>
-        {% endif %}
-      </span>
     </li>
     {% endfor %}
   </ol>
   {% else %}
   <p class="empty">Nobody is in line for a {{ q.label|lower }} poster.</p>
   {% endif %}
-
-  {% if user.role == 'manager' %}
-  {{ request_picker(movie, q, people, user) }}
-  {% elif q.mine %}
-  <p class="muted">You've already asked for this poster. Use Change design on your row to pick a different one.</p>
-  {% else %}
-  {{ request_picker(movie, q, none, user) }}
-  {% endif %}
-
   {% if q.given %}
   <details>
     <summary>Already given ({{ q.given|length }})</summary>
     <ul class="plain">
       {% for r in q.given %}
-      <li>{{ r.display_name }}{% if r.given_design %}, {{ r.given_design.name }}{% endif %}, {{ (r.resolved_at or '')[:10] }}
-        {% if user.role == 'manager' %}
-        <form method="post" action="/requests/{{ r.id }}/undo" class="inline"><button>Undo</button></form>
-        {% endif %}
-      </li>
+      <li>{% if user.role == 'manager' or r.user_id == user.id %}{{ r.display_name }}{% else %}Another crew member{% endif %}{% if r.given_design %}, {{ r.given_design.name }}{% endif %}, {{ (r.resolved_at or '')[:10] }}</li>
       {% endfor %}
     </ul>
   </details>
