@@ -4,6 +4,7 @@ import re
 import secrets
 import sqlite3
 from contextlib import asynccontextmanager
+from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -12,9 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, tmdb
+from . import cases, config, layouts, tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
-from .db import data_dir, db, delete_setting, init_db, log, save_setting
+from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
 
 BASE = Path(__file__).parent
@@ -36,6 +37,7 @@ def load_secret() -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    config.ensure_file()
     yield
 
 
@@ -374,8 +376,11 @@ def apply_tmdb_key(user, key: str, skip_test: bool):
             tmdb.check_key(key)
         except tmdb.TMDBError as err:
             return str(err), err.unreachable
+    try:
+        config.save(tmdb_api_key=key)
+    except config.ConfigError as err:
+        return str(err), False
     with db() as conn:
-        save_setting(conn, "tmdb_api_key", key)
         log(conn, user, "set_tmdb_key", "TMDB key saved")   # the key itself is never logged
     return None, False
 
@@ -404,7 +409,11 @@ def setup_tmdb_skip(request: Request, user=Depends(require_manager)):
 def settings_context() -> dict:
     with db() as conn:
         areas = cases.overview(conn)
-    return {"tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas}
+    tuning = [{"key": key, "label": label, "help": help_text, "lowest": lowest, "highest": highest,
+               "step": step, "value": config.get(key)}
+              for key, label, help_text, lowest, highest, step in config.TUNING]
+    return {"tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
+            "tuning": tuning, "config_problem": config.problem()}
 
 
 @app.get("/settings")
@@ -425,8 +434,12 @@ def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str
 
 @app.post("/settings/tmdb/remove")
 def settings_tmdb_remove(request: Request, user=Depends(require_manager)):
+    try:
+        config.save(tmdb_api_key="")
+    except config.ConfigError as err:
+        flash(request, str(err), "error")
+        return go("/settings")
     with db() as conn:
-        delete_setting(conn, "tmdb_api_key")
         log(conn, user, "remove_tmdb_key", "TMDB key removed")
     flash(request, "TMDB key removed.")
     return go("/settings")
@@ -440,11 +453,37 @@ def settings_cases_save(request: Request, area: str, area_name: str = Form(""), 
     if not 0 <= count <= cases.MAX_CASES:
         flash(request, f"Use a number of cases from 0 to {cases.MAX_CASES}.", "error")
         return go(f"/settings#{area}")
-    with db() as conn:
-        cases.save_area(conn, area, area_name, count, nickname)
-        log(conn, user, "update_cases", f"{area}: {count} cases")
+    try:
+        with db() as conn:
+            cases.save_area(conn, area, area_name, count, nickname)
+            log(conn, user, "update_cases", f"{area}: {count} cases")
+    except config.ConfigError as err:
+        flash(request, str(err), "error")
+        return go(f"/settings#{area}")
     flash(request, "Cases saved.")
     return go(f"/settings#{area}")
+
+
+@app.post("/settings/tuning")
+def settings_tuning_save(request: Request, upcoming_days: int = Form(...), leaving_soon_days: int = Form(...),
+                         anticipation_decay_days: int = Form(...), max_cases_per_title: int = Form(...),
+                         default_stars: float = Form(...), user=Depends(require_manager)):
+    values = {"upcoming_days": upcoming_days, "leaving_soon_days": leaving_soon_days,
+              "anticipation_decay_days": anticipation_decay_days, "max_cases_per_title": max_cases_per_title,
+              "default_stars": default_stars}
+    problem = config.tuning_problem(values)
+    if not problem:
+        try:
+            config.save(**values)
+        except config.ConfigError as err:
+            problem = str(err)
+    if problem:
+        flash(request, problem, "error")
+        return go("/settings#tuning")
+    with db() as conn:
+        log(conn, user, "update_tuning", ", ".join(f"{k}={v}" for k, v in values.items()))
+    flash(request, "Numbers saved. They apply right away.")
+    return go("/settings#tuning")
 
 
 @app.get("/setup/cases")
@@ -462,10 +501,14 @@ def setup_cases_submit(request: Request, inside_name: str = Form(""), inside_cou
     if any(not 0 <= count <= cases.MAX_CASES for _, count in wanted.values()):
         flash(request, f"Use a number of cases from 0 to {cases.MAX_CASES}.", "error")
         return go("/setup/cases")
-    with db() as conn:
-        for area, (name, count) in wanted.items():
-            cases.save_area(conn, area, name, count)
-            log(conn, user, "update_cases", f"{area}: {count} cases")
+    try:
+        with db() as conn:
+            for area, (name, count) in wanted.items():
+                cases.save_area(conn, area, name, count)
+                log(conn, user, "update_cases", f"{area}: {count} cases")
+    except config.ConfigError as err:
+        flash(request, str(err), "error")
+        return go("/setup/cases")
     flash(request, "Setup is finished. Add your first movie.")
     return go("/")
 
@@ -474,6 +517,123 @@ def setup_cases_submit(request: Request, inside_name: str = Form(""), inside_cou
 def setup_cases_skip(request: Request, user=Depends(require_manager)):
     flash(request, "Setup is finished. You can set up your poster cases any time in Settings.")
     return go("/")
+
+
+# ---------- case ratings (everyone) ----------
+
+@app.get("/ratings")
+def ratings_page(request: Request, user=Depends(require_user)):
+    with db() as conn:
+        summary = cases.rating_summary(conn)
+        mine = cases.user_ratings(conn, user["id"])
+        rows = []
+        for case in cases.list_cases(conn, "inside"):
+            average, count = summary.get(case["id"], (None, 0))
+            rows.append({**case, "mine": mine.get(case["id"]), "avg": average, "n": count})
+    return render(request, "ratings.html", user, rows=rows, area_name=cases.area_name("inside"))
+
+
+@app.post("/ratings")
+async def ratings_save(request: Request, user=Depends(require_user)):
+    form = await request.form()
+    saved = 0
+    with db() as conn:
+        inside_ids = {case["id"] for case in cases.list_cases(conn, "inside")}
+        for key, value in form.multi_items():
+            if not key.startswith("rating_"):
+                continue
+            try:
+                case_id, stars = int(key[len("rating_"):]), int(value)
+            except ValueError:
+                continue
+            if case_id in inside_ids and 1 <= stars <= 5:
+                cases.save_rating(conn, case_id, user["id"], stars)
+                saved += 1
+        log(conn, user, "rate_cases", f"{saved} ratings saved")
+    flash(request, "Your ratings are saved. The planner uses the team average.")
+    return go("/ratings")
+
+
+# ---------- weekly layout ----------
+
+def layout_url(start: date) -> str:
+    return f"/layout?week={start.isoformat()}"
+
+
+@app.get("/layout")
+def layout_page(request: Request, week: str = "", user=Depends(require_user)):
+    start = layouts.monday_of(week)
+    view = {}
+    with db() as conn:
+        configured = cases.is_configured(conn)
+        layout = layouts.find(conn, start)
+        if layout and configured:
+            view = layouts.build_view(conn, layout, max(date.today(), start))
+    return render(request, "layout.html", user, start=start.isoformat(), label=layouts.week_label(start),
+                  prev_week=(start - timedelta(days=7)).isoformat(), next_week=(start + timedelta(days=7)).isoformat(),
+                  configured=configured, layout=dict(layout) if layout else None, **view)
+
+
+@app.post("/layout/suggest")
+def layout_suggest(request: Request, week: str = Form(""), user=Depends(require_manager)):
+    start = layouts.monday_of(week)
+    with db() as conn:
+        if not cases.is_configured(conn):
+            flash(request, "Set up your poster cases first.", "error")
+            return go("/settings#cases")
+        try:
+            layouts.suggest(conn, start)
+        except layouts.LockedError:
+            flash(request, "That week is locked. Unlock it to get a new suggestion.", "error")
+            return go(layout_url(start))
+        log(conn, user, "suggest_layout", layouts.week_label(start))
+    flash(request, "Here's a suggested layout. Change anything by hand, save, then lock the week.")
+    return go(layout_url(start))
+
+
+def layout_row(conn, layout_id: int):
+    row = conn.execute("SELECT * FROM layouts WHERE id = ?", (layout_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Layout not found.")
+    return row
+
+
+@app.post("/layout/{layout_id}/save")
+def layout_save(request: Request, layout_id: int, case_id: list[int] = Form(default=[]),
+                variant_id: list[str] = Form(default=[]), user=Depends(require_manager)):
+    with db() as conn:
+        row = layout_row(conn, layout_id)
+        start = date.fromisoformat(row["week_start"])
+        try:
+            layouts.save_slots(conn, layout_id, zip(case_id, variant_id))
+        except layouts.LockedError:
+            flash(request, "That week is locked. Unlock it to make changes.", "error")
+            return go(layout_url(start))
+        log(conn, user, "edit_layout", layouts.week_label(start))
+    flash(request, "Layout saved.")
+    return go(layout_url(start))
+
+
+@app.post("/layout/{layout_id}/lock")
+def layout_lock(request: Request, layout_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        row = layout_row(conn, layout_id)
+        start = date.fromisoformat(row["week_start"])
+        conn.execute("UPDATE layouts SET locked = 1 WHERE id = ?", (layout_id,))
+        log(conn, user, "lock_layout", layouts.week_label(start))
+    flash(request, "Layout locked.")
+    return go(layout_url(start))
+
+
+@app.post("/layout/{layout_id}/unlock")
+def layout_unlock(request: Request, layout_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        row = layout_row(conn, layout_id)
+        start = date.fromisoformat(row["week_start"])
+        conn.execute("UPDATE layouts SET locked = 0 WHERE id = ?", (layout_id,))
+        log(conn, user, "unlock_layout", layouts.week_label(start))
+    flash(request, "Layout unlocked.")
+    return go(layout_url(start))
 
 
 # ---------- crew accounts (managers only) ----------

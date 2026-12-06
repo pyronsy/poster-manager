@@ -1,5 +1,5 @@
 """Poster cases: how many there are in each area, and their nicknames."""
-from .db import delete_setting, save_setting
+from . import config
 
 AREAS = ("inside", "outdoor")
 DEFAULT_NAMES = {"inside": "Inside", "outdoor": "Outdoor"}
@@ -8,9 +8,8 @@ MAX_CASES = 60
 MAX_TEXT = 40
 
 
-def area_name(conn, area: str) -> str:
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (f"area_name_{area}",)).fetchone()
-    return row["value"] if row and row["value"] else DEFAULT_NAMES[area]
+def area_name(area: str) -> str:
+    return config.get(f"area_name_{area}").strip() or DEFAULT_NAMES[area]
 
 
 def list_cases(conn, area: str) -> list:
@@ -30,7 +29,7 @@ def overview(conn, prefill_defaults: bool = False) -> list:
         found = list_cases(conn, area)
         areas.append({
             "key": area,
-            "name": area_name(conn, area),
+            "name": area_name(area),
             "cases": found,
             "count": DEFAULT_COUNTS[area] if use_defaults else len(found),
         })
@@ -43,10 +42,7 @@ def save_area(conn, area: str, name: str, count: int, nicknames=()) -> None:
     Lowering the count removes the highest-numbered cases. Raising it adds blank ones.
     Nicknames are matched to cases by order (first nickname = case 1)."""
     name = name.strip()[:MAX_TEXT]
-    if name:
-        save_setting(conn, f"area_name_{area}", name)
-    else:
-        delete_setting(conn, f"area_name_{area}")
+    config.save(**{f"area_name_{area}": name or DEFAULT_NAMES[area]})
 
     existing = conn.execute("SELECT COUNT(*) FROM cases WHERE area = ?", (area,)).fetchone()[0]
     if count < existing:
@@ -57,3 +53,24 @@ def save_area(conn, area: str, name: str, count: int, nicknames=()) -> None:
         if position <= count:
             conn.execute("UPDATE cases SET nickname = ? WHERE area = ? AND position = ?",
                          (nickname.strip()[:MAX_TEXT], area, position))
+
+
+# ---------- staff star ratings of inside cases ----------
+
+def rating_summary(conn) -> dict:
+    """{case_id: (average stars, number of ratings)} for every case that has been rated."""
+    rows = conn.execute("SELECT case_id, AVG(stars) AS avg, COUNT(*) AS n FROM case_ratings GROUP BY case_id")
+    return {r["case_id"]: (r["avg"], r["n"]) for r in rows}
+
+
+def user_ratings(conn, user_id: int) -> dict:
+    rows = conn.execute("SELECT case_id, stars FROM case_ratings WHERE user_id = ?", (user_id,))
+    return {r["case_id"]: r["stars"] for r in rows}
+
+
+def save_rating(conn, case_id: int, user_id: int, stars: int) -> None:
+    conn.execute(
+        "INSERT INTO case_ratings (case_id, user_id, stars) VALUES (?, ?, ?) "
+        "ON CONFLICT(case_id, user_id) DO UPDATE SET stars = excluded.stars",
+        (case_id, user_id, stars),
+    )

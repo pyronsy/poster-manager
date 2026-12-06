@@ -2,6 +2,8 @@
 {% block title %}Settings{% endblock %}
 {% block content %}
 <h1>Settings</h1>
+<p class="muted">Settings are saved in <code>config.json</code> in the data folder, so they stay with your database when you back it up.</p>
+{% if config_problem %}<p class="notice error" role="alert">{{ config_problem }}</p>{% endif %}
 
 <h2>Movie search (TMDB)</h2>
 {% if tmdb_source == 'saved' %}
@@ -49,4 +51,16 @@
   <button class="primary">Save {{ a.name|lower }} cases</button>
 </form>
 {% endfor %}
+
+<h2 id="tuning">Labels and planner</h2>
+<p>These numbers control the status labels and how the layout planner chooses posters. Changes apply right away.</p>
+<form method="post" action="/settings/tuning" class="stack">
+  {% for f in tuning %}
+  <label>{{ f.label }}
+    <input type="number" name="{{ f.key }}" min="{{ f.lowest }}" max="{{ f.highest }}" step="{{ f.step }}" value="{{ f.value }}" required>
+    <span class="muted">{{ f.help }}</span>
+  </label>
+  {% endfor %}
+  <button class="primary">Save these numbers</button>
+</form>
 {% endblock %}

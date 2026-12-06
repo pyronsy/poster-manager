@@ -1,0 +1,129 @@
+"""Weekly layouts: build, save and read the plan for each week. The suggesting itself is in planner.py."""
+from datetime import date, timedelta
+
+from . import cases, config, planner
+from .status import parse_date, run_status
+
+
+class LockedError(Exception):
+    """The week's layout is locked and can't be changed."""
+
+
+def monday_of(value=None) -> date:
+    """The Monday of the week containing `value` (a 'YYYY-MM-DD' text). Defaults to this week."""
+    day = parse_date(value) if isinstance(value, str) else None
+    day = day or date.today()
+    return day - timedelta(days=day.weekday())
+
+
+def week_label(start: date) -> str:
+    return f"Week of {start:%b} {start.day}, {start.year}"
+
+
+def find(conn, start: date):
+    return conn.execute("SELECT * FROM layouts WHERE week_start = ?", (start.isoformat(),)).fetchone()
+
+
+def _planner_movies(conn) -> list:
+    movies = {r["id"]: {**dict(r), "variants": []} for r in conn.execute(
+        "SELECT id, release_date, pull_date, popularity FROM movies")}
+    for v in conn.execute("SELECT id, movie_id, copies, in_rotation FROM poster_variants"):
+        movies[v["movie_id"]]["variants"].append(dict(v))
+    return list(movies.values())
+
+
+def suggest(conn, start: date) -> int:
+    """Create (or replace) the week's layout with a fresh suggestion. Returns the layout id."""
+    layout = find(conn, start)
+    if layout and layout["locked"]:
+        raise LockedError()
+    if layout:
+        layout_id = layout["id"]
+        conn.execute("DELETE FROM layout_slots WHERE layout_id = ?", (layout_id,))
+    else:
+        layout_id = conn.execute("INSERT INTO layouts (week_start) VALUES (?)", (start.isoformat(),)).lastrowid
+
+    ratings = cases.rating_summary(conn)
+    case_rows = []
+    for area in cases.AREAS:
+        for case in cases.list_cases(conn, area):
+            average = ratings.get(case["id"], (None, 0))[0]
+            case_rows.append({"id": case["id"], "area": area, "position": case["position"],
+                              "weight": average if average is not None else config.get("default_stars")})
+
+    # Judge each title as of the week being planned (or today, if that week has already started).
+    reference = max(date.today(), start)
+    assignment = planner.suggest(case_rows, _planner_movies(conn), reference)
+    for case_id, variant_id in assignment.items():
+        conn.execute("INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (?, ?, ?)",
+                     (layout_id, case_id, variant_id))
+    return layout_id
+
+
+def save_slots(conn, layout_id: int, pairs) -> None:
+    """Apply manual edits. `pairs` is [(case_id, variant_id text)]; blank text empties the case."""
+    if conn.execute("SELECT locked FROM layouts WHERE id = ?", (layout_id,)).fetchone()["locked"]:
+        raise LockedError()
+    valid_cases = {r["id"] for r in conn.execute("SELECT id FROM cases")}
+    valid_variants = {r["id"] for r in conn.execute("SELECT id FROM poster_variants")}
+    for case_id, variant_text in pairs:
+        if case_id not in valid_cases:
+            continue
+        variant_text = variant_text.strip()
+        if variant_text.isdigit() and int(variant_text) in valid_variants:
+            conn.execute(
+                "INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(layout_id, case_id) DO UPDATE SET variant_id = excluded.variant_id",
+                (layout_id, case_id, int(variant_text)))
+        else:
+            conn.execute("DELETE FROM layout_slots WHERE layout_id = ? AND case_id = ?", (layout_id, case_id))
+
+
+def shortages(conn, layout_id: int) -> list:
+    """Variants the plan uses more often than there are copies in stock right now."""
+    rows = conn.execute(
+        """SELECT m.title, v.name AS variant, v.copies AS have, COUNT(*) AS needed
+           FROM layout_slots s
+           JOIN poster_variants v ON v.id = s.variant_id
+           JOIN movies m ON m.id = v.movie_id
+           WHERE s.layout_id = ?
+           GROUP BY v.id HAVING COUNT(*) > v.copies
+           ORDER BY m.title""", (layout_id,))
+    return [dict(r) for r in rows]
+
+
+def build_view(conn, layout, reference: date) -> dict:
+    """Everything the layout page shows: each area's cases with their poster, the choices, and warnings."""
+    ratings = cases.rating_summary(conn)
+    slots = {r["case_id"]: r["variant_id"] for r in conn.execute(
+        "SELECT case_id, variant_id FROM layout_slots WHERE layout_id = ?", (layout["id"],))}
+
+    variants = {}
+    for r in conn.execute(
+            """SELECT v.id, v.name, v.kind, v.copies, v.in_rotation,
+                      m.id AS movie_id, m.title, m.release_date, m.pull_date
+               FROM poster_variants v JOIN movies m ON m.id = v.movie_id
+               ORDER BY m.title COLLATE NOCASE, v.kind, v.name"""):
+        variant = dict(r)
+        variant["status"] = run_status(variant["release_date"], variant["pull_date"], reference)
+        variants[variant["id"]] = variant
+
+    options = []                      # variants grouped by movie, for the pick lists
+    for variant in variants.values():
+        if not options or options[-1]["movie_id"] != variant["movie_id"]:
+            options.append({"movie_id": variant["movie_id"], "title": variant["title"], "variants": []})
+        options[-1]["variants"].append(variant)
+
+    areas = []
+    for area in cases.AREAS:
+        rows = []
+        for case in cases.list_cases(conn, area):
+            variant_id = slots.get(case["id"])
+            variant = variants.get(variant_id) if variant_id else None
+            average, count = ratings.get(case["id"], (None, 0))
+            rows.append({**case, "variant_id": variant_id, "variant": variant, "avg": average, "ratings": count,
+                         "warning": "Pull now: this movie should come out of the cases."
+                                    if variant and variant["status"] == "pull_now" else ""})
+        areas.append({"key": area, "name": cases.area_name(area), "cases": rows})
+
+    return {"areas": areas, "options": options, "shortages": shortages(conn, layout["id"])}

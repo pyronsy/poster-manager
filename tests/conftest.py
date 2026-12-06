@@ -9,6 +9,7 @@ os.environ.pop("TMDB_API_KEY", None)
 import pytest
 from fastapi.testclient import TestClient
 
+from app import config
 from app.db import db_path, init_db
 from app.main import app
 
@@ -18,6 +19,8 @@ def client():
     """A fresh, empty app for every test."""
     if db_path().exists():
         db_path().unlink()
+    if config.config_path().exists():
+        config.config_path().unlink()
     init_db()
     return TestClient(app, follow_redirects=False)
 

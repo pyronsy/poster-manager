@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .db import get_setting
+from . import config
 
 API = "https://api.themoviedb.org/3"
 
@@ -20,11 +20,11 @@ class TMDBError(Exception):
 
 def get_key() -> str:
     """The key saved in the web interface wins; TMDB_API_KEY in .env is the fallback."""
-    return (get_setting("tmdb_api_key") or os.environ.get("TMDB_API_KEY", "")).strip()
+    return (config.get("tmdb_api_key") or os.environ.get("TMDB_API_KEY", "")).strip()
 
 
 def key_source():
-    if get_setting("tmdb_api_key"):
+    if config.get("tmdb_api_key"):
         return "saved"
     if os.environ.get("TMDB_API_KEY", "").strip():
         return "env"

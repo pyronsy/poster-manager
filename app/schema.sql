@@ -53,3 +53,27 @@ CREATE TABLE IF NOT EXISTS cases (
   nickname TEXT NOT NULL DEFAULT '',
   UNIQUE (area, position)
 );
+
+-- Staff star ratings (1-5) of how much traffic each inside case gets. The planner uses the average.
+CREATE TABLE IF NOT EXISTS case_ratings (
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  PRIMARY KEY (case_id, user_id)
+);
+
+-- One plan per week (week_start is the Monday). A locked plan can't be changed until unlocked.
+CREATE TABLE IF NOT EXISTS layouts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  week_start TEXT NOT NULL UNIQUE,
+  locked INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Which poster goes in which case for a plan. A case with no row (or an empty variant) is empty.
+CREATE TABLE IF NOT EXISTS layout_slots (
+  layout_id INTEGER NOT NULL REFERENCES layouts(id) ON DELETE CASCADE,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,
+  PRIMARY KEY (layout_id, case_id)
+);

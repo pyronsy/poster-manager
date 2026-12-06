@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from app import config
 from app.status import run_status
 
 TODAY = date(2026, 12, 5)
@@ -20,4 +21,6 @@ TODAY = date(2026, 12, 5)
     ("not-a-date", None, "later"),            # bad data doesn't crash
 ])
 def test_run_status(release, pull, expected):
+    if config.config_path().exists():
+        config.config_path().unlink()
     assert run_status(release, pull, today=TODAY) == expected

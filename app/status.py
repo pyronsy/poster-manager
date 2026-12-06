@@ -1,8 +1,7 @@
-"""Where a movie is in its run. Change the two numbers below to change the labels."""
+"""Where a movie is in its run. The two day counts are settings (see config.py)."""
 from datetime import date
 
-UPCOMING_DAYS = 14      # "upcoming" starts this many days before opening day
-LEAVING_SOON_DAYS = 7   # "leaving soon" starts this many days before the pull date
+from . import config
 
 # Most urgent first. This is the order movies appear on the inventory screen.
 STATUS_ORDER = ["pull_now", "leaving_soon", "showing", "upcoming", "later"]
@@ -33,9 +32,9 @@ def run_status(release_date, pull_date, today=None) -> str:
     if pull and today >= pull:
         return "pull_now"
     if release is None or today < release:
-        if release and (release - today).days <= UPCOMING_DAYS:
+        if release and (release - today).days <= config.get("upcoming_days"):
             return "upcoming"
         return "later"
-    if pull and (pull - today).days <= LEAVING_SOON_DAYS:
+    if pull and (pull - today).days <= config.get("leaving_soon_days"):
         return "leaving_soon"
     return "showing"

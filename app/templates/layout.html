@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Layout{% endblock %}
+{% block content %}
+{% macro slot(c, editable, options, kinds) %}
+<li class="slot">
+  <div class="slot-label">
+    <strong>Case {{ c.position }}</strong>{% if c.nickname %} <span>{{ c.nickname }}</span>{% endif %}
+    {% if c.avg %}<span class="rate" title="{{ c.ratings }} rating{{ '' if c.ratings == 1 else 's' }}">★ {{ '%.1f' % c.avg }}</span>{% endif %}
+  </div>
+  {% if editable %}
+  <input type="hidden" name="case_id" value="{{ c.id }}">
+  <select name="variant_id" aria-label="Poster for case {{ c.position }}">
+    <option value="">Empty</option>
+    {% for group in options %}
+    <optgroup label="{{ group.title }}">
+      {% for v in group.variants %}
+      <option value="{{ v.id }}"{% if v.id == c.variant_id %} selected{% endif %}>{{ v.name }} ({{ kinds[v.kind] }}), {{ v.copies }} in stock{% if not v.in_rotation %}, out of rotation{% endif %}</option>
+      {% endfor %}
+    </optgroup>
+    {% endfor %}
+  </select>
+  {% else %}
+  <div class="slot-poster">{% if c.variant %}{{ c.variant.title }}, {{ c.variant.name }}{% else %}<span class="muted">Empty</span>{% endif %}</div>
+  {% endif %}
+  {% if c.warning %}<p class="warn">{{ c.warning }}</p>{% endif %}
+</li>
+{% endmacro %}
+
+<h1>Poster layout</h1>
+<nav class="weeks" aria-label="Choose a week">
+  <a class="button" href="/layout?week={{ prev_week }}">Previous week</a>
+  <strong>{{ label }}</strong>
+  <a class="button" href="/layout?week={{ next_week }}">Next week</a>
+</nav>
+
+{% if not configured %}
+<p class="empty">No poster cases yet. {% if user.role == 'manager' %}<a href="/settings#cases">Set up your cases in Settings</a> first.{% else %}A manager needs to set them up in Settings.{% endif %}</p>
+
+{% elif not layout %}
+<p class="empty">No layout for this week yet.</p>
+{% if user.role == 'manager' %}
+<form method="post" action="/layout/suggest">
+  <input type="hidden" name="week" value="{{ start }}">
+  <button class="primary">Suggest a layout</button>
+</form>
+<p class="muted">Outdoor cases get what's playing, most popular first. Inside cases get what's coming soon, with the most anticipated titles in the highest-rated cases. <a href="/ratings">Rate the cases</a> to tune where those go.</p>
+{% endif %}
+
+{% else %}
+{% set editable = user.role == 'manager' and not layout.locked %}
+<p>
+  {% if layout.locked %}<span class="pill">Locked</span> This week is set. A manager can unlock it to make changes.
+  {% else %}<span class="pill off">Draft</span> Not locked yet.{% endif %}
+</p>
+
+{% if shortages %}
+<div class="notice error" role="alert">
+  <strong>Not enough posters for this layout.</strong>
+  <ul>{% for s in shortages %}<li>{{ s.title }}, {{ s.variant }}: needs {{ s.needed }}, {{ s.have }} in stock.</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if editable %}<form method="post" action="/layout/{{ layout.id }}/save">{% endif %}
+  {% for a in areas %}
+  <h2>{{ a.name }} cases</h2>
+  {% if not a.cases %}<p class="empty">No cases in this area.</p>{% endif %}
+  <ul class="slots">
+    {% for c in a.cases %}{{ slot(c, editable, options, kinds) }}{% endfor %}
+  </ul>
+  {% endfor %}
+  {% if editable %}<button class="primary">Save changes</button>{% endif %}
+{% if editable %}</form>{% endif %}
+
+{% if user.role == 'manager' %}
+<div class="buttons layout-actions">
+  {% if layout.locked %}
+  <form method="post" action="/layout/{{ layout.id }}/unlock"><button>Unlock this week</button></form>
+  {% else %}
+  <form method="post" action="/layout/{{ layout.id }}/lock"><button>Lock this week</button></form>
+  <form method="post" action="/layout/suggest" onsubmit="return confirm('Replace this layout with a new suggestion? Your manual changes will be lost.')">
+    <input type="hidden" name="week" value="{{ start }}">
+    <button>Suggest again</button>
+  </form>
+  {% endif %}
+</div>
+{% if not layout.locked %}<p class="muted">Save your changes before locking.</p>{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

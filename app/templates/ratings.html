@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Case ratings{% endblock %}
+{% block content %}
+<h1>Case ratings</h1>
+<p>Rate how much traffic each {{ area_name|lower }} case gets, from 1 star (easy to miss) to 5 stars (the first thing guests see). When the planner suggests a layout, the most anticipated titles go in the highest-rated cases. Everyone's ratings are averaged.</p>
+
+{% if not rows %}
+<p class="empty">No {{ area_name|lower }} cases yet. {% if user.role == 'manager' %}<a href="/settings#cases">Add them in Settings.</a>{% else %}A manager can add them in Settings.{% endif %}</p>
+{% else %}
+<form method="post" action="/ratings">
+  {% for c in rows %}
+  <fieldset class="rating">
+    <legend>Case {{ c.position }}{% if c.nickname %}, {{ c.nickname }}{% endif %}</legend>
+    <div class="stars">
+      {% for n in (5, 4, 3, 2, 1) %}
+      <input type="radio" id="r{{ c.id }}-{{ n }}" name="rating_{{ c.id }}" value="{{ n }}"{% if c.mine == n %} checked{% endif %}>
+      <label for="r{{ c.id }}-{{ n }}"><span class="sr">{{ n }} star{{ '' if n == 1 else 's' }}</span><span aria-hidden="true">★</span></label>
+      {% endfor %}
+    </div>
+    <p class="muted">
+      {% if c.avg %}Team average {{ '%.1f' % c.avg }} from {{ c.n }} rating{{ '' if c.n == 1 else 's' }}.
+      {% else %}No ratings yet. The planner treats it as the default star weight in Settings.{% endif %}
+    </p>
+  </fieldset>
+  {% endfor %}
+  <button class="primary">Save my ratings</button>
+</form>
+{% endif %}
+{% endblock %}

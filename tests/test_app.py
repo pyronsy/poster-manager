@@ -1,6 +1,7 @@
+import json
 import re
 
-from app import tmdb
+from app import config, tmdb
 
 
 def test_health(client):
@@ -253,3 +254,102 @@ def test_crew_cannot_change_cases(manager):
     manager.post("/password", data={"current": temp, "new": "my-own-pass", "confirm": "my-own-pass"})
     assert manager.post("/settings/cases/inside", data={"count": "4"}).status_code == 403
     assert manager.get("/setup/cases").status_code == 403
+
+
+# ---------- settings file ----------
+
+def test_settings_are_saved_in_config_json(manager, monkeypatch):
+    monkeypatch.setattr(tmdb, "check_key", lambda key: None)
+    manager.post("/settings/tmdb", data={"api_key": "file-key-4321"})
+    manager.post("/settings/cases/outdoor", data={"area_name": "Front", "count": "2"})
+    saved = json.loads(config.config_path().read_text())
+    assert saved["tmdb_api_key"] == "file-key-4321" and saved["area_name_outdoor"] == "Front"
+
+
+def test_tuning_numbers_save_and_apply(manager):
+    good = {"upcoming_days": "21", "leaving_soon_days": "5", "anticipation_decay_days": "45",
+            "max_cases_per_title": "3", "default_stars": "2.5"}
+    assert manager.post("/settings/tuning", data=good).status_code == 303
+    assert config.get("upcoming_days") == 21 and config.get("default_stars") == 2.5
+    assert 'value="45"' in manager.get("/settings").text
+
+
+def test_tuning_numbers_out_of_range_are_refused(manager):
+    bad = {"upcoming_days": "0", "leaving_soon_days": "5", "anticipation_decay_days": "45",
+           "max_cases_per_title": "3", "default_stars": "9"}
+    manager.post("/settings/tuning", data=bad)
+    assert "must be between" in manager.get("/settings").text
+    assert config.get("upcoming_days") == 14                      # nothing was saved
+
+
+def test_broken_config_file_is_explained_on_the_settings_page(manager):
+    config.config_path().write_text("{ oops")
+    assert "couldn't be read" in manager.get("/settings").text
+    manager.post("/settings/cases/inside", data={"area_name": "Lobby", "count": "2"})
+    assert config.config_path().read_text() == "{ oops"           # not overwritten
+
+
+# ---------- case ratings and weekly layout ----------
+
+def sign_in_as_crew(client, username="sam"):
+    client.post("/users", data={"username": username, "display_name": username, "role": "crew"})
+    temp = re.search(r"Temporary password: (\w+)", client.get("/users").text).group(1)
+    client.post("/logout")
+    client.post("/login", data={"username": username, "password": temp})
+    client.post("/password", data={"current": temp, "new": "my-own-pass", "confirm": "my-own-pass"})
+
+
+def test_crew_can_rate_inside_cases_and_the_average_shows(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2"})
+    manager.post("/ratings", data={"rating_1": "5", "rating_2": "2"})
+    manager.post("/ratings", data={"rating_1": "9", "rating_99": "4", "rating_x": "3"})   # junk is ignored
+    assert "Team average 5.0 from 1 rating" in manager.get("/ratings").text
+    sign_in_as_crew(manager)
+    manager.post("/ratings", data={"rating_1": "3"})
+    assert "Team average 4.0 from 2 ratings" in manager.get("/ratings").text
+
+
+def test_layout_page_before_and_after_setup(manager):
+    assert "No poster cases yet" in manager.get("/layout").text
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2"})
+    manager.post("/settings/cases/outdoor", data={"area_name": "Outdoor", "count": "1"})
+    assert "No layout for this week yet" in manager.get("/layout").text
+
+
+def test_suggest_edit_lock_and_unlock_a_week(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2"})
+    manager.post("/settings/cases/outdoor", data={"area_name": "Outdoor", "count": "1"})
+    movie_id = add_movie(manager, title="Big Release", release="2000-01-01")
+    manager.post(f"/movies/{movie_id}/variants", data={"name": "Teaser", "kind": "one_sheet", "copies": "1"})
+
+    response = manager.post("/layout/suggest", data={"week": ""})
+    week_url = response.headers["location"]
+    page = manager.get(week_url).text
+    assert "Big Release" in page and "Draft" in page
+    layout_id = int(re.search(r"/layout/(\d+)/save", page).group(1))
+
+    # Two cases now want the single copy: the page warns.
+    case_ids = re.findall(r'name="case_id" value="(\d+)"', page)
+    variant_id = re.search(r'<option value="(\d+)"', page).group(1)
+    manager.post(f"/layout/{layout_id}/save",
+                 data={"case_id": case_ids, "variant_id": [variant_id] * len(case_ids)})
+    assert "Not enough posters" in manager.get(week_url).text
+
+    manager.post(f"/layout/{layout_id}/lock")
+    locked = manager.get(week_url).text
+    assert "Locked" in locked and "Save changes" not in locked
+    manager.post(f"/layout/{layout_id}/save", data={"case_id": case_ids, "variant_id": [""] * len(case_ids)})
+    assert "is locked" in manager.get(week_url).text            # the edit was refused
+    assert "Not enough posters" in manager.get(week_url).text   # and nothing changed
+
+    manager.post(f"/layout/{layout_id}/unlock")
+    assert "Save changes" in manager.get(week_url).text
+
+
+def test_crew_can_view_but_not_change_layouts(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "1"})
+    week_url = manager.post("/layout/suggest", data={"week": ""}).headers["location"]
+    sign_in_as_crew(manager)
+    page = manager.get(week_url).text
+    assert "Poster layout" in page and "Save changes" not in page and "Suggest again" not in page
+    assert manager.post("/layout/suggest", data={"week": ""}).status_code == 403
