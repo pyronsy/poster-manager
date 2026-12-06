@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, config, images, layouts, storage, tmdb
+from . import cases, config, images, layouts, poster_requests, storage, tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -40,11 +40,14 @@ app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
 
 
-def image_src(variant) -> str:
-    """Where a variant's picture is loaded from: our saved copy if there is one, else the original link."""
+def image_src(variant, movie=None) -> str:
+    """Where a variant's picture is loaded from: our saved copy, else the manager's link, else the movie's TMDB poster."""
     if variant.get("image_file"):
         return f"/images/{variant['image_file']}"
-    return variant.get("image_url") or ""
+    if variant.get("image_url"):
+        return variant["image_url"]
+    path = (movie or variant).get("poster_path")
+    return f"https://image.tmdb.org/t/p/w185{path}" if path else ""
 
 
 templates.env.globals["image_src"] = image_src
@@ -295,7 +298,25 @@ def movie_detail(request: Request, movie_id: int, user=Depends(require_user)):
         movie = get_movie(conn, movie_id)
         variants = [dict(r) for r in conn.execute(
             "SELECT * FROM poster_variants WHERE movie_id = ? ORDER BY kind, name", (movie_id,))]
-    return render(request, "movie.html", user, movie=movie, variants=variants)
+        queues = poster_requests.queues_for(conn, movie_id)
+        people = [dict(r) for r in conn.execute(
+            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")]
+    by_id = {v["id"]: v for v in variants}
+    lines = []
+    for kind in poster_requests.KINDS:
+        queue = queues.get((movie_id, kind), poster_requests.empty_queue())
+        for entry in queue["waiting"]:
+            entry["design"] = by_id.get(entry["variant_id"])
+        for entry in queue["given"]:
+            entry["given_design"] = by_id.get(entry["given_variant_id"])
+        lines.append({
+            "kind": kind, "label": poster_requests.LABELS[kind], "stock": queue["stock"],
+            "waiting": queue["waiting"], "given": queue["given"],
+            "mine": any(r["user_id"] == user["id"] for r in queue["waiting"] + queue["given"]),
+            "designs": [v for v in variants if v["kind"] == kind],
+            "options": [v for v in variants if v["kind"] == kind and v["copies"] > 0],
+        })
+    return render(request, "movie.html", user, movie=movie, variants=variants, request_lines=lines, people=people)
 
 
 @app.post("/movies/{movie_id}/dates")
@@ -722,6 +743,160 @@ def layout_unlock(request: Request, layout_id: int, user=Depends(require_manager
     return go(layout_url(start))
 
 
+# ---------- poster requests ----------
+
+@app.get("/requests")
+def requests_page(request: Request, user=Depends(require_user)):
+    with db() as conn:
+        queues = poster_requests.queues_for(conn)
+        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, release_date, pull_date FROM movies")}
+        people = [dict(r) for r in conn.execute(
+            "SELECT id, display_name FROM users WHERE active = 1 ORDER BY display_name COLLATE NOCASE")]
+        design_names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM poster_variants")}
+    mine, board = [], {}
+    for (movie_id, kind), queue in queues.items():
+        movie = movies.get(movie_id)
+        if movie is None:
+            continue
+        status = run_status(movie["release_date"], movie["pull_date"])
+        for entry in queue["waiting"]:
+            if entry["user_id"] == user["id"]:
+                mine.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
+                             "design_name": design_names.get(entry["variant_id"]), "status": "waiting",
+                             "order": (STATUS_ORDER.index(status), movie["title"].lower())})
+        for entry in queue["given"]:
+            if entry["user_id"] == user["id"]:
+                mine.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
+                             "design_name": design_names.get(entry["given_variant_id"]), "status": "given",
+                             "order": (STATUS_ORDER.index(status), movie["title"].lower())})
+        if queue["waiting"]:
+            line = board.setdefault(movie_id, {"id": movie_id, "title": movie["title"], "status": status,
+                                               "status_label": LABELS[status], "kinds": []})
+            line["kinds"].append({"label": poster_requests.LABELS[kind], "waiting": len(queue["waiting"]),
+                                  "stock": queue["stock"], "short": sum(1 for e in queue["waiting"] if not e["gets"])})
+    mine.sort(key=lambda r: (r["status"] != "waiting", r["order"]))
+    ordered = sorted(board.values(), key=lambda m: (STATUS_ORDER.index(m["status"]), m["title"].lower()))
+    choices = sorted(movies.values(), key=lambda m: m["title"].lower())
+    return render(request, "requests.html", user, mine=mine, board=ordered, choices=choices, people=people)
+
+
+@app.get("/requests/new")
+def new_request(movie_id: int = 0, user=Depends(require_user)):
+    """The 'Ask for a poster' box on the Requests page: go to that movie's page, where the designs are shown."""
+    return go(f"/movies/{movie_id}#requests") if movie_id else go("/requests")
+
+
+@app.post("/requests")
+def create_request(request: Request, movie_id: int = Form(...), kind: str = Form(...), variant_id: str = Form(""),
+                   for_user: str = Form(""), user=Depends(require_user)):
+    target_id = int(for_user) if user["role"] == "manager" and for_user.strip().isdigit() else user["id"]
+    design_id = int(variant_id) if variant_id.strip().isdigit() else None
+    back = request.headers.get("referer", "")
+    destination = f"/movies/{movie_id}#requests" if f"/movies/{movie_id}" in back else "/requests"
+    try:
+        with db() as conn:
+            movie = get_movie(conn, movie_id)
+            person = conn.execute("SELECT username, display_name FROM users WHERE id = ? AND active = 1", (target_id,)).fetchone()
+            if person is None:
+                raise poster_requests.RequestError("That person isn't an active crew member.")
+            poster_requests.add_request(conn, movie_id, target_id, kind, design_id)
+            design = conn.execute("SELECT name FROM poster_variants WHERE id = ?", (design_id,)).fetchone() if design_id else None
+            design_note = f", {design['name']}" if design else ", any design"
+            log(conn, user, "request_poster", f"{person['username']}: {movie['title']} ({poster_requests.LABELS[kind]}{design_note})")
+    except poster_requests.RequestError as err:
+        flash(request, str(err), "error")
+        return go(destination)
+    flash(request, f"Requested the {poster_requests.LABELS[kind].lower()} poster ({design['name'] if design else 'any design'}) "
+                   f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}."))
+    return go(destination)
+
+
+@app.post("/requests/{request_id}/design")
+def change_request_design(request: Request, request_id: int, variant_id: str = Form(""), user=Depends(require_user)):
+    design_id = int(variant_id) if variant_id.strip().isdigit() else None
+    with db() as conn:
+        destination = request_destination(conn, request_id)
+        try:
+            row = poster_requests.get_request(conn, request_id)
+            if row["user_id"] != user["id"] and user["role"] != "manager":
+                raise HTTPException(status_code=403, detail="You can only change your own requests.")
+            poster_requests.set_design(conn, request_id, design_id)
+            log(conn, user, "change_request_design", f"{row['display_name']}: {row['title']} ({poster_requests.LABELS[row['kind']]})")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(destination)
+    flash(request, "Design changed. Your place in line is the same.")
+    return go(destination)
+
+
+def request_destination(conn, request_id: int) -> str:
+    row = conn.execute("SELECT movie_id FROM poster_requests WHERE id = ?", (request_id,)).fetchone()
+    return f"/movies/{row['movie_id']}#requests" if row else "/requests"
+
+
+@app.post("/requests/{request_id}/cancel")
+def cancel_request(request: Request, request_id: int, user=Depends(require_user)):
+    with db() as conn:
+        destination = request_destination(conn, request_id)
+        try:
+            row = poster_requests.get_request(conn, request_id)
+            if row["user_id"] != user["id"] and user["role"] != "manager":
+                raise HTTPException(status_code=403, detail="You can only cancel your own requests.")
+            poster_requests.cancel(conn, request_id)
+            log(conn, user, "cancel_request", f"{row['display_name']}: {row['title']} ({poster_requests.LABELS[row['kind']]})")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(destination)
+    flash(request, "Request cancelled.")
+    return go(destination)
+
+
+@app.post("/requests/{request_id}/give")
+def give_request(request: Request, request_id: int, variant_id: int = Form(...), user=Depends(require_manager)):
+    with db() as conn:
+        destination = request_destination(conn, request_id)
+        try:
+            row, variant = poster_requests.give(conn, request_id, variant_id)
+            log(conn, user, "give_poster", f"{row['display_name']}: {row['title']}, {variant['name']}")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(destination)
+    flash(request, f"Marked as given to {row['display_name']}. One copy of {variant['name']} was taken out of stock.")
+    return go(destination)
+
+
+@app.post("/requests/{request_id}/undo")
+def undo_request(request: Request, request_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        destination = request_destination(conn, request_id)
+        try:
+            row = poster_requests.get_request(conn, request_id)
+            restored = poster_requests.undo_give(conn, request_id)
+            log(conn, user, "undo_give_poster", f"{row['display_name']}: {row['title']}")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(destination)
+    flash(request, "Back in line, and the copy is back in stock." if restored
+          else "Back in line. That poster was deleted, so no copy could be returned to stock.")
+    return go(destination)
+
+
+@app.post("/users/{user_id}/priority")
+def set_priority(request: Request, user_id: int, priority: int = Form(...), user=Depends(require_manager)):
+    low, high = poster_requests.PRIORITY_RANGE
+    if not low <= priority <= high:
+        flash(request, f"Priority is a number from {low} (first in line) to {high}.", "error")
+        return go("/users")
+    with db() as conn:
+        target = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="User not found.")
+        conn.execute("UPDATE users SET priority = ? WHERE id = ?", (priority, user_id))
+        log(conn, user, "set_priority", f"{target['username']}: {priority}")
+    flash(request, f"Saved. {target['username']} now has priority {priority}.")
+    return go("/users")
+
+
 # ---------- crew accounts (managers only) ----------
 
 @app.get("/users")
@@ -783,6 +958,10 @@ def toggle_active(request: Request, user_id: int, user=Depends(require_manager))
             raise HTTPException(status_code=404, detail="User not found.")
         conn.execute("UPDATE users SET active = 1 - active WHERE id = ?", (user_id,))
         log(conn, user, "reactivate_user" if not target["active"] else "deactivate_user", target["username"])
+        if target["active"]:                       # being deactivated: leave every poster line
+            dropped = poster_requests.cancel_waiting_for_user(conn, user_id)
+            if dropped:
+                log(conn, user, "cancel_requests", f"{target['username']}: {dropped} waiting requests removed")
     return go("/users")
 
 

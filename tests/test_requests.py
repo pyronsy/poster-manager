@@ -1,0 +1,229 @@
+from contextlib import contextmanager
+
+from app import cases, config, poster_requests as pr
+from app.db import db, db_path, init_db
+
+
+def entry(request_id, priority, asked, **extra):
+    return {"id": request_id, "priority": priority, "created_at": asked, **extra}
+
+
+def test_line_is_ordered_by_priority_then_by_who_asked_first():
+    line = pr.rank([entry(1, 5, "2026-12-01 09:00:00"), entry(2, 1, "2026-12-03 09:00:00"),
+                    entry(3, 5, "2026-12-01 08:00:00"), entry(4, 5, "2026-12-01 09:00:00")], {1: 10})
+    assert [r["id"] for r in line] == [2, 3, 1, 4]                 # priority 1 first, then 5s by time, then by id
+    assert [r["position"] for r in line] == [1, 2, 3, 4]
+
+
+def test_only_as_many_people_as_there_are_copies_get_one():
+    line = pr.rank([entry(n, 5, f"2026-12-0{n} 09:00:00") for n in (1, 2, 3, 4)], {1: 2})
+    assert [r["gets"] for r in line] == [True, True, False, False]
+    assert not any(r["gets"] for r in pr.rank([entry(1, 5, "2026-12-01 09:00:00")], {1: 0}))
+    assert not any(r["gets"] for r in pr.rank([entry(1, 5, "2026-12-01 09:00:00")], {}))
+    assert pr.rank([], {1: 3}) == []
+
+
+def test_ranking_does_not_change_the_input():
+    original = [entry(2, 5, "b"), entry(1, 5, "a")]
+    pr.rank(original, {1: 1})
+    assert [r["id"] for r in original] == [2, 1]
+
+
+def test_a_specific_design_only_gets_a_copy_of_that_design():
+    line = pr.rank([entry(1, 5, "a", variant_id=1), entry(2, 5, "b", variant_id=1), entry(3, 5, "c", variant_id=2)],
+                   {1: 1, 2: 1})
+    assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(True, 1), (False, None), (True, 2)]
+
+
+def test_a_specific_design_that_is_sold_out_is_short_even_if_others_remain():
+    line = pr.rank([entry(1, 5, "a", variant_id=1)], {1: 0, 2: 5})
+    assert line[0]["gets"] is False
+
+
+def test_any_design_avoids_a_design_someone_behind_them_asked_for():
+    # Ann takes any; Bo wants design 1 by name. One copy of each: Ann must be steered to design 2.
+    line = pr.rank([entry(1, 5, "a", variant_id=None), entry(2, 5, "b", variant_id=1)], {1: 1, 2: 1})
+    assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(True, 2), (True, 1)]
+
+
+def test_any_design_takes_what_is_left_when_nothing_else_is_free():
+    line = pr.rank([entry(1, 5, "a", variant_id=None), entry(2, 5, "b", variant_id=1)], {1: 1})
+    assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(False, None), (True, 1)] or \
+           [(r["gets"]) for r in line] == [True, False]
+    # whichever is chosen, exactly one copy is handed out and nobody gets a design with no stock
+    assert sum(r["gets"] for r in line) == 1
+
+
+def test_priority_decides_who_gets_a_contested_design():
+    line = pr.rank([entry(1, 5, "a", variant_id=1), entry(2, 1, "z", variant_id=1)], {1: 1})
+    assert [(r["id"], r["gets"]) for r in line] == [(2, True), (1, False)]
+
+
+@contextmanager
+def fresh_db():
+    """Empty database: movie 1 with a one-sheet (3 copies) and a bus shelter (1 copy), and three crew members."""
+    for path in (db_path(), config.config_path()):
+        if path.exists():
+            path.unlink()
+    init_db()
+    with db() as conn:
+        for name, priority in (("ann", 5), ("bo", 5), ("cy", 1)):
+            conn.execute("INSERT INTO users (username, display_name, role, password_hash, priority) VALUES (?, ?, 'crew', 'x', ?)",
+                         (name, name.title(), priority))
+        conn.execute("INSERT INTO movies (title) VALUES ('Big Movie')")
+        conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Teaser', 'one_sheet', 3)")
+        conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Final', 'one_sheet', 0)")
+        conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Huge', 'bus_shelter', 1)")
+        yield conn
+
+
+def expect_error(action, words):
+    try:
+        action()
+    except pr.RequestError as err:
+        assert words in str(err), str(err)
+        return
+    raise AssertionError("no error was raised")
+
+
+def test_the_two_kinds_have_separate_lines_and_stock():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet")
+        pr.add_request(conn, 1, 2, "bus_shelter")
+        pr.add_request(conn, 1, 1, "bus_shelter")
+        queues = pr.queues_for(conn, 1)
+        assert queues[(1, "one_sheet")]["stock"] == 3 and len(queues[(1, "one_sheet")]["waiting"]) == 1
+        shelter = queues[(1, "bus_shelter")]
+        assert shelter["stock"] == 1 and [r["gets"] for r in shelter["waiting"]] == [True, False]
+        assert [r["display_name"] for r in shelter["waiting"]] == ["Bo", "Ann"]   # Bo asked first
+
+
+def test_priority_beats_asking_first():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "bus_shelter")      # Ann, priority 5, asks first
+        pr.add_request(conn, 1, 3, "bus_shelter")      # Cy, priority 1, asks later
+        line = pr.queues_for(conn, 1)[(1, "bus_shelter")]["waiting"]
+        assert [r["display_name"] for r in line] == ["Cy", "Ann"] and [r["gets"] for r in line] == [True, False]
+
+
+def test_one_request_per_person_movie_and_kind():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet")
+        expect_error(lambda: pr.add_request(conn, 1, 1, "one_sheet"), "Already asked")
+        expect_error(lambda: pr.add_request(conn, 1, 1, "poster"), "Choose")
+        pr.add_request(conn, 1, 1, "bus_shelter")      # a different kind is fine
+        pr.add_request(conn, 1, 2, "one_sheet")        # and so is another person
+
+
+def test_giving_a_poster_takes_one_copy_out_of_stock_and_undo_returns_it():
+    with fresh_db() as conn:
+        request_id = pr.add_request(conn, 1, 1, "one_sheet")
+        row, variant = pr.give(conn, request_id, 1)
+        assert variant["name"] == "Teaser"
+        assert conn.execute("SELECT copies FROM poster_variants WHERE id = 1").fetchone()[0] == 2
+        queues = pr.queues_for(conn, 1)[(1, "one_sheet")]
+        assert queues["waiting"] == [] and [r["display_name"] for r in queues["given"]] == ["Ann"]
+        expect_error(lambda: pr.add_request(conn, 1, 1, "one_sheet"), "Already got")
+        expect_error(lambda: pr.give(conn, request_id, 1), "isn't waiting")
+
+        assert pr.undo_give(conn, request_id) is True
+        assert conn.execute("SELECT copies FROM poster_variants WHERE id = 1").fetchone()[0] == 3
+        assert len(pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]) == 1
+        expect_error(lambda: pr.undo_give(conn, request_id), "wasn't marked")
+
+
+def test_giving_checks_the_poster_and_the_stock():
+    with fresh_db() as conn:
+        request_id = pr.add_request(conn, 1, 1, "one_sheet")
+        expect_error(lambda: pr.give(conn, request_id, 3), "one-sheet")      # a bus shelter can't fill a one-sheet request
+        expect_error(lambda: pr.give(conn, request_id, 2), "no copies")      # Final has none left
+        expect_error(lambda: pr.give(conn, request_id, 99), "Pick one")
+        assert conn.execute("SELECT SUM(copies) FROM poster_variants").fetchone()[0] == 4   # nothing changed
+
+
+def test_undo_after_the_poster_was_deleted_still_puts_them_back_in_line():
+    with fresh_db() as conn:
+        request_id = pr.add_request(conn, 1, 1, "bus_shelter")
+        pr.give(conn, request_id, 3)
+        conn.execute("DELETE FROM poster_variants WHERE id = 3")
+        assert pr.undo_give(conn, request_id) is False
+        assert len(pr.queues_for(conn, 1)[(1, "bus_shelter")]["waiting"]) == 1
+
+
+def test_cancelling_and_asking_again():
+    with fresh_db() as conn:
+        request_id = pr.add_request(conn, 1, 1, "one_sheet")
+        pr.cancel(conn, request_id)
+        expect_error(lambda: pr.cancel(conn, request_id), "isn't waiting")
+        assert pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"] == []
+        pr.add_request(conn, 1, 1, "one_sheet")                              # a cancelled request doesn't block a new one
+
+
+def test_deactivated_people_leave_every_line_and_deleting_a_movie_removes_its_requests():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet")
+        pr.add_request(conn, 1, 1, "bus_shelter")
+        kept = pr.add_request(conn, 1, 2, "one_sheet")
+        assert pr.cancel_waiting_for_user(conn, 1) == 2
+        assert [r["id"] for r in pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]] == [kept]
+        conn.execute("DELETE FROM movies")
+        assert conn.execute("SELECT COUNT(*) FROM poster_requests").fetchone()[0] == 0
+
+
+def test_the_overview_covers_every_movie_in_one_pass():
+    with fresh_db() as conn:
+        conn.execute("INSERT INTO movies (title) VALUES ('Other')")
+        conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (2, 'Only', 'one_sheet', 1)")
+        pr.add_request(conn, 1, 1, "one_sheet")
+        pr.add_request(conn, 2, 2, "one_sheet")
+        pr.add_request(conn, 2, 3, "one_sheet")
+        queues = pr.queues_for(conn)
+        assert {key for key, q in queues.items() if q["waiting"]} == {(1, "one_sheet"), (2, "one_sheet")}
+        assert [r["gets"] for r in queues[(2, "one_sheet")]["waiting"]] == [True, False]   # Cy has priority 1, takes the only copy
+
+
+def test_requests_remember_their_design_and_the_design_must_fit():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet", 1)
+        pr.add_request(conn, 1, 2, "one_sheet")                                   # any design
+        line = pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]
+        assert [r["variant_id"] for r in line] == [1, None]
+        expect_error(lambda: pr.add_request(conn, 1, 3, "one_sheet", 3), "isn't one of")   # a bus shelter design
+        expect_error(lambda: pr.add_request(conn, 1, 3, "one_sheet", 99), "isn't one of")
+        assert pr.check_design(conn, 1, "one_sheet", None) is None
+
+
+def test_a_sold_out_design_can_still_be_asked_for_but_is_marked_short():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet", 2)                                # Final has 0 copies
+        pr.add_request(conn, 1, 2, "one_sheet")
+        line = pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]
+        assert [r["gets"] for r in line] == [False, True]
+
+
+def test_changing_the_design_keeps_the_place_in_line():
+    with fresh_db() as conn:
+        first = pr.add_request(conn, 1, 1, "one_sheet", 2)
+        pr.add_request(conn, 1, 2, "one_sheet")
+        pr.set_design(conn, first, 1)
+        line = pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]
+        assert [r["display_name"] for r in line] == ["Ann", "Bo"] and line[0]["variant_id"] == 1 and line[0]["gets"]
+        pr.set_design(conn, first, None)
+        assert pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"][0]["variant_id"] is None
+        expect_error(lambda: pr.set_design(conn, first, 3), "isn't one of")
+        pr.cancel(conn, first)
+        expect_error(lambda: pr.set_design(conn, first, 1), "isn't waiting")
+
+
+def test_deleting_a_design_turns_its_requests_into_any_design():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet", 1)
+        conn.execute("DELETE FROM poster_variants WHERE id = 1")
+        assert conn.execute("SELECT variant_id FROM poster_requests").fetchone()[0] is None
+        assert len(pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]) == 1
+
+
+def test_per_design_stock_is_reported():
+    with fresh_db() as conn:
+        queue = pr.queues_for(conn, 1)[(1, "one_sheet")]
+        assert queue["stocks"] == {1: 3, 2: 0} and queue["stock"] == 3

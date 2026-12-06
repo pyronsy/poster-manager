@@ -500,3 +500,147 @@ def test_no_warning_when_storage_is_fine(manager):
     assert "Your data may not be saved" not in manager.get("/").text
     page = manager.get("/settings").text
     assert "Where your data is stored" in page and "The app can write to it" in page
+
+
+# ---------- poster requests ----------
+
+def stocked_movie(client, title="Big Movie", one_sheets=2, shelters=1):
+    movie_id = add_movie(client, title=title)
+    client.post(f"/movies/{movie_id}/variants", data={"name": "Teaser", "kind": "one_sheet", "copies": str(one_sheets)})
+    client.post(f"/movies/{movie_id}/variants", data={"name": "Huge", "kind": "bus_shelter", "copies": str(shelters)})
+    return movie_id
+
+
+def make_crew(client, username, name):
+    """Create a crew member (as the signed-in manager) and return their temporary password."""
+    client.post("/users", data={"username": username, "display_name": name, "role": "crew"})
+    return re.search(r"Temporary password: (\w+)", client.get("/users").text).group(1)
+
+
+def first_sign_in(client, username, temp):
+    """Sign in with a temporary password and choose the permanent one, 'my-own-pass'."""
+    client.post("/logout")
+    client.post("/login", data={"username": username, "password": temp})
+    client.post("/password", data={"current": temp, "new": "my-own-pass", "confirm": "my-own-pass"})
+
+
+def sign_in_as(client, username, password="my-own-pass"):
+    client.post("/logout")
+    client.post("/login", data={"username": username, "password": password})
+
+
+def sign_in_as_boss(client):
+    sign_in_as(client, "boss", "longenough1")
+
+
+def crew_ids(client):
+    """{display name: user id} read from the Crew page."""
+    found = re.findall(r'action="/users/(\d+)/priority".*?priority for (\w+)"', client.get("/users").text, re.S)
+    return {name: int(user_id) for user_id, name in found}
+
+
+def who(name):
+    return f'<span class="who">{name}'
+
+
+def test_crew_can_request_a_poster_and_see_their_place(manager):
+    movie_id = stocked_movie(manager)
+    sign_in_as_crew(manager, "sam")
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    page = manager.get(f"/movies/{movie_id}").text
+    assert "(you)" in page and "Gets one" in page and "You've already asked for this poster" in page
+    overview = manager.get("/requests").text
+    assert "Your requests" in overview and "#1 in line, gets one" in overview and "Big Movie" in overview
+
+
+def test_asking_twice_is_refused(manager):
+    movie_id = stocked_movie(manager)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    assert "Already asked" in manager.get("/requests").text
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "nonsense"})
+    assert "Choose one-sheet or bus shelter" in manager.get("/requests").text
+
+
+def test_people_past_the_stock_are_marked_short(manager):
+    movie_id = stocked_movie(manager, shelters=1)
+    ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
+    first_sign_in(manager, "bo", bo)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
+    page = manager.get(f"/movies/{movie_id}").text
+    assert page.index(who("Ann")) < page.index(who("Bo"))
+    assert "Not enough left" in page and "1 short" in manager.get("/requests").text
+
+
+def test_priority_changes_who_is_first(manager):
+    movie_id = stocked_movie(manager)
+    ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
+    first_sign_in(manager, "bo", bo)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
+
+    sign_in_as_boss(manager)
+    bo_id = crew_ids(manager)["Bo"]
+    manager.post(f"/users/{bo_id}/priority", data={"priority": "1"})
+    page = manager.get(f"/movies/{movie_id}").text
+    assert page.index(who("Bo")) < page.index(who("Ann"))        # Bo asked second but now has priority 1
+    manager.post(f"/users/{bo_id}/priority", data={"priority": "12"})
+    assert "from 1 (first in line) to 9" in manager.get("/users").text
+
+
+def test_only_managers_hand_posters_over_and_stock_changes(manager):
+    movie_id = stocked_movie(manager, one_sheets=2)
+    ann = make_crew(manager, "ann", "Ann")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get(f"/movies/{movie_id}").text).group(1))
+    assert manager.post(f"/requests/{request_id}/give", data={"variant_id": "1"}).status_code == 403
+    assert manager.post(f"/requests/{request_id}/undo").status_code == 403
+
+    sign_in_as_boss(manager)
+    page = manager.get(f"/movies/{movie_id}").text
+    variant_id = re.search(r'<option value="(\d+)"(?: selected)?>Teaser \(2 left\)', page).group(1)
+    manager.post(f"/requests/{request_id}/give", data={"variant_id": variant_id})
+    page = manager.get(f"/movies/{movie_id}").text
+    assert 'One-sheet posters <span class="muted">1 in stock' in page and "Already given (1)" in page
+    manager.post(f"/requests/{request_id}/undo")
+    assert 'One-sheet posters <span class="muted">2 in stock' in manager.get(f"/movies/{movie_id}").text
+
+
+def test_people_can_only_cancel_their_own_requests(manager):
+    movie_id = stocked_movie(manager)
+    ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get(f"/movies/{movie_id}").text).group(1))
+    first_sign_in(manager, "bo", bo)
+    assert manager.post(f"/requests/{request_id}/cancel").status_code == 403
+    sign_in_as(manager, "ann")
+    assert manager.post(f"/requests/{request_id}/cancel").status_code == 303
+    assert "Nobody is in line for a one-sheet poster" in manager.get(f"/movies/{movie_id}").text
+
+
+def test_a_manager_can_add_someone_to_a_line_and_deactivating_removes_them(manager):
+    movie_id = stocked_movie(manager)
+    make_crew(manager, "ann", "Ann")
+    ann_id = crew_ids(manager)["Ann"]
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet", "for_user": str(ann_id)})
+    assert who("Ann") in manager.get(f"/movies/{movie_id}").text
+    manager.post(f"/users/{ann_id}/active")
+    assert "Nobody is in line for a one-sheet poster" in manager.get(f"/movies/{movie_id}").text
+    assert "waiting requests removed" in manager.get("/activity").text
+
+
+def test_requests_page_lists_movies_with_requests_most_urgent_first(manager):
+    showing = stocked_movie(manager, title="Showing Movie")
+    manager.post(f"/movies/{showing}/dates", data={"release_date": "2000-01-01", "pull_date": ""})
+    pulled = stocked_movie(manager, title="Pull Now Movie")
+    manager.post(f"/movies/{pulled}/dates", data={"release_date": "2000-01-01", "pull_date": "2001-01-01"})
+    for movie_id in (showing, pulled):
+        manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    page = manager.get("/requests").text
+    board = page[page.index("Movies with requests"):]
+    assert board.index("Pull Now Movie") < board.index("Showing Movie")

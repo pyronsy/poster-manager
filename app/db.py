@@ -43,6 +43,12 @@ def init_db() -> None:
         conn.executescript(SCHEMA.read_text())
         # Databases made by earlier versions don't have the newest columns yet. Add them.
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(poster_variants)")}
+        request_columns = {row["name"] for row in conn.execute("PRAGMA table_info(poster_requests)")}
+        if "variant_id" not in request_columns:
+            conn.execute("ALTER TABLE poster_requests ADD COLUMN variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL")
+        user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+        if "priority" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN priority INTEGER NOT NULL DEFAULT 5")
         for column in ("image_url", "image_file"):
             if column not in columns:
                 conn.execute(f"ALTER TABLE poster_variants ADD COLUMN {column} TEXT")

@@ -1,7 +1,7 @@
 # Poster Manager
 
 Tracks movie poster inventory for a theater: which posters you have, how many, and where each movie is in its run.
-Crew poster requests are the next step (see "What's built").
+Crew poster requests are built in (see "What's built").
 
 Written in Python with plain web pages. There is no build step and no JavaScript framework, so changing a page means editing one `.html` file.
 
@@ -99,13 +99,14 @@ something at home (a NAS, say), open `config/config.json`, set `"allow_private_i
 - Poster cases: how many inside and outdoor cases you have, an editable name for each area, and a nickname for each case (all under Settings)
 - Weekly layout planner: suggests every case for the week, lets managers edit any case by hand, warns when the plan needs more copies than are in stock, and locks the week when it looks right
 - Staff star ratings (1 to 5) of each inside case's traffic; the planner puts the most anticipated titles in the highest-rated cases
+- Crew poster requests: anyone can ask for a poster and pick a specific design by its saved picture (or any design), each movie has a separate line for one-sheets and for bus shelters, lines are ordered by a manager-set priority (1 to 9) and then by who asked first, people past the number of copies in stock are shown as short, and a manager marks a poster as given (which takes one copy out of stock; Undo puts it back)
 - Movie search through TMDB, or add by hand
 - Poster variants per movie (one-sheet or bus shelter), +/- counts, exact counts, "leave out of case rotation"
 - An optional picture per variant: a manager pastes the web address of a picture of that design, the app saves a copy on the server, and the picture shows on the movie page and in the weekly layout. The copy is kept until that poster is deleted or its picture is changed
 - Run status per movie (later release, upcoming, showing, leaving soon, pull now) and an Awaiting stock list
 - Activity log of who changed what
 
-Not built yet: crew poster requests, live sync between devices, home-screen install.
+Not built yet: live sync between devices, home-screen install.
 
 ## Where things live
 

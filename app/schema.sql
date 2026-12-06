@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL CHECK (role IN ('manager', 'crew')),
   password_hash TEXT NOT NULL,
   must_change_password INTEGER NOT NULL DEFAULT 0,
+  priority INTEGER NOT NULL DEFAULT 5,   -- place in poster request lines: 1 is first, 9 is last
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -79,3 +80,19 @@ CREATE TABLE IF NOT EXISTS layout_slots (
   variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,
   PRIMARY KEY (layout_id, case_id)
 );
+
+-- A crew member asking for a poster of a movie. Each person can have one request per movie and kind
+-- (waiting or already given). Position in the line is worked out from priority, then who asked first.
+CREATE TABLE IF NOT EXISTS poster_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
+  variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,   -- the design asked for; empty means any design
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'given', 'cancelled')),
+  given_variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  resolved_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_active_request
+  ON poster_requests (movie_id, user_id, kind) WHERE status IN ('waiting', 'given');

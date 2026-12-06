@@ -11,6 +11,11 @@ def test_old_databases_gain_the_image_column_without_losing_data():
         CREATE TABLE movies (id INTEGER PRIMARY KEY AUTOINCREMENT, tmdb_id INTEGER UNIQUE, title TEXT NOT NULL,
           release_date TEXT, pull_date TEXT, popularity REAL NOT NULL DEFAULT 0, poster_path TEXT,
           created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          display_name TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('manager', 'crew')), password_hash TEXT NOT NULL,
+          must_change_password INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')));
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('old', 'Old Timer', 'crew', 'x');
         CREATE TABLE poster_variants (id INTEGER PRIMARY KEY AUTOINCREMENT,
           movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE, name TEXT NOT NULL,
           kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
@@ -24,3 +29,28 @@ def test_old_databases_gain_the_image_column_without_losing_data():
     with db() as conn:
         row = conn.execute("SELECT name, copies, image_url, image_file FROM poster_variants").fetchone()
         assert (row["name"], row["copies"], row["image_url"], row["image_file"]) == ("Teaser", 4, None, None)
+        assert conn.execute("SELECT priority FROM users").fetchone()[0] == 5          # existing people start in the middle
+
+
+def test_old_request_tables_gain_the_design_column():
+    if db_path().exists():
+        db_path().unlink()
+    old = sqlite3.connect(db_path())
+    old.executescript("""
+        CREATE TABLE movies (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL);
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+          display_name TEXT NOT NULL, role TEXT NOT NULL, password_hash TEXT NOT NULL);
+        CREATE TABLE poster_requests (id INTEGER PRIMARY KEY AUTOINCREMENT,
+          movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', given_variant_id INTEGER,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')), resolved_at TEXT);
+        INSERT INTO movies (title) VALUES ('M');
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('a', 'A', 'crew', 'x');
+        INSERT INTO poster_requests (movie_id, user_id, kind) VALUES (1, 1, 'one_sheet');
+    """)
+    old.commit(); old.close()
+    init_db(); init_db()
+    with db() as conn:
+        row = conn.execute("SELECT kind, variant_id FROM poster_requests").fetchone()
+        assert (row["kind"], row["variant_id"]) == ("one_sheet", None)

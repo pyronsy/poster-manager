@@ -1,0 +1,163 @@
+"""Crew poster requests: who is in line for a poster of a movie, and who comes up short.
+
+Every movie has one line per kind of poster (one-sheets and bus shelters are counted separately).
+The line is ordered by the person's priority (1 comes first, set by a manager), then by who asked first.
+A request names one specific design (a poster variant), or "any design".
+
+Who gets a copy: the line is walked from the front. Someone who asked for a specific design gets one if that
+design still has a copy left; someone who asked for any design takes a copy of whichever design is least wanted by
+the people still behind them in line (so they don't use up a design someone else asked for by name). Anyone who
+finds nothing left is marked short. When a manager hands a poster over, that copy is taken out of stock.
+"""
+from collections import Counter
+
+KINDS = ("one_sheet", "bus_shelter")
+LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Bus shelter"}
+PRIORITY_RANGE = (1, 9)
+DEFAULT_PRIORITY = 5
+
+
+class RequestError(Exception):
+    """Carries a message that is safe to show to the user."""
+
+
+def rank(waiting: list, stocks: dict) -> list:
+    """Order a line and work out who gets a poster.
+
+    waiting: entries with id, priority, created_at and variant_id (None means any design).
+    stocks:  {variant_id: copies in stock} for the designs of this kind.
+    Each result has position (1, 2, 3...), gets (True or False) and gets_variant_id (the design they would get)."""
+    ordered = sorted(waiting, key=lambda r: (r["priority"], r["created_at"], r["id"]))
+    remaining = dict(stocks)
+    still_wanted = Counter(r.get("variant_id") for r in ordered if r.get("variant_id") in remaining)
+    ranked = []
+    for place, entry in enumerate(ordered, start=1):
+        design = entry.get("variant_id")
+        got = None
+        if design in remaining:
+            still_wanted[design] -= 1
+            if remaining[design] > 0:
+                got = design
+        else:
+            choices = [variant for variant, copies in remaining.items() if copies > 0]
+            if choices:
+                got = max(choices, key=lambda v: (remaining[v] - still_wanted[v], remaining[v], -v))
+        if got is not None:
+            remaining[got] -= 1
+        ranked.append({**entry, "position": place, "gets": got is not None, "gets_variant_id": got})
+    return ranked
+
+
+def queues_for(conn, movie_id=None) -> dict:
+    """{(movie_id, kind): {"stock", "stocks", "waiting": ranked entries, "given": entries}} for one movie, or for all."""
+    where_r, where_v, args = ("AND r.movie_id = ?", "WHERE movie_id = ?", (movie_id,)) if movie_id else ("", "", ())
+    stocks = {}
+    for row in conn.execute(f"SELECT id, movie_id, kind, copies FROM poster_variants {where_v}", args):
+        stocks.setdefault((row["movie_id"], row["kind"]), {})[row["id"]] = row["copies"]
+    rows = conn.execute(
+        f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.variant_id, r.given_variant_id, r.status,
+                   r.created_at, r.resolved_at, u.display_name, u.priority
+            FROM poster_requests r JOIN users u ON u.id = r.user_id
+            WHERE r.status IN ('waiting', 'given') {where_r}
+            ORDER BY r.created_at, r.id""", args).fetchall()
+
+    waiting, given = {}, {}
+    for row in rows:
+        (waiting if row["status"] == "waiting" else given).setdefault((row["movie_id"], row["kind"]), []).append(dict(row))
+    queues = {}
+    for key in set(stocks) | set(waiting) | set(given):
+        per_design = stocks.get(key, {})
+        queues[key] = {"stock": sum(per_design.values()), "stocks": per_design,
+                       "waiting": rank(waiting.get(key, []), per_design), "given": given.get(key, [])}
+    return queues
+
+
+def empty_queue(stock: int = 0) -> dict:
+    return {"stock": stock, "stocks": {}, "waiting": [], "given": []}
+
+
+def check_design(conn, movie_id: int, kind: str, variant_id):
+    """Make sure the chosen design belongs to this movie and kind. Returns the id, or None for any design."""
+    if variant_id is None:
+        return None
+    row = conn.execute("SELECT movie_id, kind FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
+    if row is None or row["movie_id"] != movie_id or row["kind"] != kind:
+        raise RequestError(f"That design isn't one of this movie's {LABELS[kind].lower()} posters.")
+    return variant_id
+
+
+def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None) -> int:
+    if kind not in KINDS:
+        raise RequestError("Choose one-sheet or bus shelter.")
+    variant_id = check_design(conn, movie_id, kind, variant_id)
+    existing = conn.execute(
+        "SELECT status FROM poster_requests WHERE movie_id = ? AND user_id = ? AND kind = ? AND status IN ('waiting', 'given')",
+        (movie_id, user_id, kind)).fetchone()
+    if existing:
+        raise RequestError("Already asked for this poster. It's waiting in line." if existing["status"] == "waiting"
+                           else "Already got this poster.")
+    return conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, variant_id) VALUES (?, ?, ?, ?)",
+                        (movie_id, user_id, kind, variant_id)).lastrowid
+
+
+def get_request(conn, request_id: int):
+    row = conn.execute(
+        """SELECT r.*, u.display_name, m.title FROM poster_requests r
+           JOIN users u ON u.id = r.user_id JOIN movies m ON m.id = r.movie_id WHERE r.id = ?""", (request_id,)).fetchone()
+    if row is None:
+        raise RequestError("That request no longer exists.")
+    return row
+
+
+def set_design(conn, request_id: int, variant_id):
+    """Change which design a waiting request is for (or None for any design). The place in line is kept."""
+    row = get_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    variant_id = check_design(conn, row["movie_id"], row["kind"], variant_id)
+    conn.execute("UPDATE poster_requests SET variant_id = ? WHERE id = ?", (variant_id, request_id))
+    return row
+
+
+def cancel(conn, request_id: int):
+    row = get_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now') WHERE id = ?", (request_id,))
+    return row
+
+
+def give(conn, request_id: int, variant_id: int):
+    """Hand a poster over: takes one copy of the chosen variant out of stock. Returns (request, variant)."""
+    row = get_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    variant = conn.execute("SELECT * FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
+    if variant is None or variant["movie_id"] != row["movie_id"] or variant["kind"] != row["kind"]:
+        raise RequestError(f"Pick one of this movie's {LABELS[row['kind']].lower()} posters.")
+    if variant["copies"] < 1:
+        raise RequestError(f"There are no copies of {variant['name']} left.")
+    conn.execute("UPDATE poster_variants SET copies = copies - 1 WHERE id = ?", (variant_id,))
+    conn.execute("UPDATE poster_requests SET status = 'given', given_variant_id = ?, resolved_at = datetime('now') WHERE id = ?",
+                 (variant_id, request_id))
+    return row, variant
+
+
+def undo_give(conn, request_id: int) -> bool:
+    """Put a handed-over request back in line and return the copy to stock. False if that poster was deleted since."""
+    row = get_request(conn, request_id)
+    if row["status"] != "given":
+        raise RequestError("That request wasn't marked as given.")
+    restored = False
+    if row["given_variant_id"] is not None:
+        restored = conn.execute("UPDATE poster_variants SET copies = copies + 1 WHERE id = ?",
+                                (row["given_variant_id"],)).rowcount == 1
+    conn.execute("UPDATE poster_requests SET status = 'waiting', given_variant_id = NULL, resolved_at = NULL WHERE id = ?",
+                 (request_id,))
+    return restored
+
+
+def cancel_waiting_for_user(conn, user_id: int) -> int:
+    """Used when someone is deactivated: they shouldn't hold a place in any line."""
+    return conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now') "
+                        "WHERE user_id = ? AND status = 'waiting'", (user_id,)).rowcount

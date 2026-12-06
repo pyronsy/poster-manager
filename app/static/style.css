@@ -146,3 +146,33 @@ legend { padding: 0 0.4rem; font-weight: 600; }
 
 ul.plain { padding-left: 1.2rem; }
 ul.plain li { margin-bottom: 0.3rem; }
+
+form.inline { display: inline-flex; gap: 0.4rem; align-items: center; margin: 0; flex-wrap: wrap; }
+form.inline select { width: auto; }
+.queue { margin-bottom: 1.5rem; }
+.queue-list { list-style: decimal; padding-left: 2rem; margin: 0.5rem 0; }
+.queue-list li { padding: 0.5rem 0.25rem; border-bottom: 1px solid var(--line); }
+.queue-list li::marker { font-weight: 700; }
+.queue-list .who { font-weight: 600; margin-right: 0.5rem; }
+.queue-actions { display: inline-flex; gap: 0.5rem; flex-wrap: wrap; margin-left: 0.5rem; vertical-align: middle; }
+.pill.ok { color: var(--showing); }
+.pill.short { color: var(--danger); }
+.request-list { list-style: none; padding: 0; display: grid; gap: 0.5rem; }
+.request-list li { padding: 0.6rem 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; align-items: center; }
+
+.picker { margin-top: 0.75rem; display: grid; gap: 0.75rem; max-width: 40rem; }
+.designs { border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; }
+.design-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.6rem; }
+.design-choice { position: relative; display: block; color: var(--ink); }
+.design-choice input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.design-card { display: grid; gap: 0.2rem; justify-items: center; text-align: center; height: 100%; padding: 0.5rem;
+  background: var(--card); border: 2px solid var(--line); border-radius: 0.5rem; cursor: pointer; }
+.design-choice input:checked + .design-card { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.design-choice input:focus-visible + .design-card { outline: 3px solid var(--accent); outline-offset: 2px; }
+.design-picture, .design-blank { width: 5rem; height: 7.5rem; object-fit: cover; border-radius: 0.25rem; background: var(--line); }
+.design-blank { display: flex; align-items: center; justify-content: center; font-size: 0.8rem; color: var(--muted); }
+.design-name { font-weight: 600; word-break: break-word; }
+.design.tiny { width: 1.75rem; height: 2.6rem; display: inline-block; vertical-align: middle; margin-right: 0.3rem; }
+.wants { display: inline-flex; align-items: center; margin-right: 0.5rem; }
+details.inline-details { display: inline-block; }
+details.inline-details summary { cursor: pointer; color: var(--accent); min-height: 2.75rem; display: inline-flex; align-items: center; }

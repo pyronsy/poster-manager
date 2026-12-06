@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Poster requests{% endblock %}
+{% block content %}
+<h1>Poster requests</h1>
+<p class="muted">Ask for a poster to take home when a movie leaves. Each movie has a line for one-sheets and a separate line for bus shelters, ordered by priority and then by who asked first.</p>
+
+<h2>Your requests</h2>
+{% if not mine %}
+<p class="empty">You haven't asked for any posters yet.</p>
+{% else %}
+<ul class="request-list">
+  {% for r in mine %}
+  <li>
+    <a href="/movies/{{ r.movie_id }}#requests">{{ r.title }}</a>, {{ r.kind_label|lower }}{% if r.design_name %}, {{ r.design_name }}{% else %}, any design{% endif %}
+    {% if r.status == 'given' %}<span class="pill ok">Given</span>
+    {% elif r.gets %}<span class="pill ok">#{{ r.position }} in line, gets one</span>
+    {% else %}<span class="pill short">#{{ r.position }} in line, not enough left</span>{% endif %}
+    {% if r.status == 'waiting' %}
+    <form method="post" action="/requests/{{ r.id }}/cancel" class="inline"><button>Cancel</button></form>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<h2>Ask for a poster</h2>
+{% if not choices %}
+<p class="empty">No movies in the inventory yet.</p>
+{% else %}
+<form method="get" action="/requests/new" class="fields">
+  <label>Movie
+    <select name="movie_id" required>
+      {% for m in choices %}<option value="{{ m.id }}">{{ m.title }}</option>{% endfor %}
+    </select></label>
+  <button class="primary">Choose a design</button>
+</form>
+<p class="muted">You'll see the designs for that movie and can pick one, or ask for any design.</p>
+{% endif %}
+
+<h2>Movies with requests</h2>
+{% if not board %}
+<p class="empty">Nobody is waiting for a poster right now.</p>
+{% else %}
+<ul class="request-list">
+  {% for m in board %}
+  <li>
+    <a href="/movies/{{ m.id }}#requests">{{ m.title }}</a> <span class="pill">{{ m.status_label }}</span>
+    {% for k in m.kinds %}
+    <span class="muted">{{ k.label }}: {{ k.waiting }} waiting, {{ k.stock }} in stock</span>
+    {% if k.short %}<span class="pill short">{{ k.short }} short</span>{% endif %}
+    {% endfor %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

@@ -3,13 +3,21 @@
 {% block content %}
 <h1>Crew</h1>
 <table>
-  <thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Poster line priority</th><th></th></tr></thead>
   <tbody>
   {% for p in people %}
   <tr class="{% if not p.active %}inactive{% endif %}">
     <td>{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}</td>
     <td>{{ p.username }}</td>
     <td>{{ 'Manager' if p.role == 'manager' else 'Crew' }}</td>
+    <td>
+      <form method="post" action="/users/{{ p.id }}/priority" class="inline">
+        <select name="priority" aria-label="Poster line priority for {{ p.display_name }}">
+          {% for n in range(1, 10) %}<option value="{{ n }}"{% if n == p.priority %} selected{% endif %}>{{ n }}{% if n == 1 %} (first){% elif n == 9 %} (last){% endif %}</option>{% endfor %}
+        </select>
+        <button>Save</button>
+      </form>
+    </td>
     <td class="actions">
       {% if p.id != user.id %}
       <form method="post" action="/users/{{ p.id }}/reset"><button>Reset password</button></form>
@@ -20,6 +28,8 @@
   {% endfor %}
   </tbody>
 </table>
+
+<p class="muted">Poster line priority decides who comes first when several people ask for the same poster: 1 is first, 9 is last. People with the same priority are served in the order they asked. New people start at 5.</p>
 
 <h2>Add a crew member</h2>
 <p>They sign in with a temporary password shown here once, then choose their own.</p>
