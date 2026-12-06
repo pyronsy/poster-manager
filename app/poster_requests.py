@@ -1,7 +1,7 @@
 """Crew poster requests: who is in line for a poster of a movie, and who comes up short.
 
 Every movie has one line per kind of poster (one-sheets and standees are counted separately).
-The line is ordered by the person's priority (1 comes first, set by a manager), then by who asked first.
+The line is ordered only by when each person asked (earliest first). Everyone is treated equally.
 A request names one specific design (a poster variant), or "any design".
 
 Who gets a copy: the line is walked from the front. Someone who asked for a specific design gets one if that
@@ -13,8 +13,6 @@ from collections import Counter
 
 KINDS = ("one_sheet", "bus_shelter")
 LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
-PRIORITY_RANGE = (1, 9)
-DEFAULT_PRIORITY = 5
 
 
 class RequestError(Exception):
@@ -24,10 +22,10 @@ class RequestError(Exception):
 def rank(waiting: list, stocks: dict) -> list:
     """Order a line and work out who gets a poster.
 
-    waiting: entries with id, priority, created_at and variant_id (None means any design).
+    waiting: entries with id, created_at and variant_id (None means any design).
     stocks:  {variant_id: copies in stock} for the designs of this kind.
     Each result has position (1, 2, 3...), gets (True or False) and gets_variant_id (the design they would get)."""
-    ordered = sorted(waiting, key=lambda r: (r["priority"], r["created_at"], r["id"]))
+    ordered = sorted(waiting, key=lambda r: (r["created_at"], r["id"]))
     remaining = dict(stocks)
     still_wanted = Counter(r.get("variant_id") for r in ordered if r.get("variant_id") in remaining)
     ranked = []
@@ -56,7 +54,7 @@ def queues_for(conn, movie_id=None) -> dict:
         stocks.setdefault((row["movie_id"], row["kind"]), {})[row["id"]] = row["copies"]
     rows = conn.execute(
         f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.variant_id, r.given_variant_id, r.status,
-                   r.created_at, r.resolved_at, u.display_name, u.priority
+                   r.created_at, r.resolved_at, u.display_name
             FROM poster_requests r JOIN users u ON u.id = r.user_id
             WHERE r.status IN ('waiting', 'given') {where_r}
             ORDER BY r.created_at, r.id""", args).fetchall()
@@ -219,9 +217,9 @@ def cancel_title_request(conn, request_id: int):
 def waiting_titles(conn, user_id=None) -> list:
     where, args = ("AND t.user_id = ?", (user_id,)) if user_id else ("", ())
     rows = conn.execute(
-        f"""SELECT t.id, t.user_id, t.title, t.tmdb_id, t.release_date, t.poster_path, t.kind, t.created_at, u.display_name, u.priority
+        f"""SELECT t.id, t.user_id, t.title, t.tmdb_id, t.release_date, t.poster_path, t.kind, t.created_at, u.display_name
             FROM title_requests t JOIN users u ON u.id = t.user_id
-            WHERE t.status = 'waiting' {where} ORDER BY u.priority, t.created_at, t.id""", args).fetchall()
+            WHERE t.status = 'waiting' {where} ORDER BY t.created_at, t.id""", args).fetchall()
     return [{**dict(r), "kind_label": LABELS[r["kind"]]} for r in rows]
 
 
@@ -246,7 +244,7 @@ def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, 
         args.append(user_id)
     rows = conn.execute(
         f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at,
-                   u.display_name, u.priority, u.active, m.title,
+                   u.display_name, u.active, m.title,
                    asked.name AS design_name, given.name AS given_name
             FROM poster_requests r
             JOIN users u ON u.id = r.user_id

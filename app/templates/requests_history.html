@@ -11,12 +11,12 @@
   <tbody>
   {% for r in rows %}
   <tr>
-    <td>{{ (r.resolved_at or '')[:10] }}</td>
-    <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
-    <td>{{ r.kind_label }}</td>
-    <td>{{ r.given_name or 'Design since removed' }}</td>
-    <td>{{ r.display_name }}{% if not r.active %} <span class="pill off">Former crew</span>{% endif %}</td>
-    {% if user.is_manager %}<td><form method="post" action="/requests/{{ r.id }}/undo" class="inline"><button>Undo</button></form></td>{% endif %}
+    <td data-label="Given">{{ (r.resolved_at or '')[:10] }}</td>
+    <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+    <td data-label="Poster">{{ r.kind_label }}</td>
+    <td data-label="Design given">{{ r.given_name or 'Design since removed' }}</td>
+    <td data-label="Person">{{ r.display_name }}{% if not r.active %} <span class="pill off">Former crew</span>{% endif %}</td>
+    {% if user.is_manager %}<td data-label=""><form method="post" action="/requests/{{ r.id }}/undo" class="inline"><button>Undo</button></form></td>{% endif %}
   </tr>
   {% endfor %}
   </tbody>

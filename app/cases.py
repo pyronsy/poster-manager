@@ -13,7 +13,7 @@ def area_name(area: str) -> str:
 
 
 def list_cases(conn, area: str) -> list:
-    rows = conn.execute("SELECT id, position, nickname FROM cases WHERE area = ? ORDER BY position", (area,))
+    rows = conn.execute("SELECT id, position, nickname, stars FROM cases WHERE area = ? ORDER BY position", (area,))
     return [dict(r) for r in rows]
 
 
@@ -36,11 +36,12 @@ def overview(conn, prefill_defaults: bool = False) -> list:
     return areas
 
 
-def save_area(conn, area: str, name: str, count: int, nicknames=()) -> None:
+def save_area(conn, area: str, name: str, count: int, nicknames=(), stars=None) -> None:
     """Rename the area, add or remove cases to reach `count`, and set nicknames by position.
 
     Lowering the count removes the highest-numbered cases. Raising it adds blank ones.
-    Nicknames are matched to cases by order (first nickname = case 1)."""
+    Nicknames and star ratings are matched to cases by order (first = case 1). Leave `stars` out to keep the
+    current ratings. A rating stays exactly as set until an admin changes it."""
     name = name.strip()[:MAX_TEXT]
     config.save(**{f"area_name_{area}": name or DEFAULT_NAMES[area]})
 
@@ -53,24 +54,27 @@ def save_area(conn, area: str, name: str, count: int, nicknames=()) -> None:
         if position <= count:
             conn.execute("UPDATE cases SET nickname = ? WHERE area = ? AND position = ?",
                          (nickname.strip()[:MAX_TEXT], area, position))
+    if stars is not None:
+        for position, value in enumerate(stars, start=1):
+            if position <= count:
+                conn.execute("UPDATE cases SET stars = ? WHERE area = ? AND position = ?", (clean_stars(value), area, position))
 
 
-# ---------- staff star ratings of inside cases ----------
+# ---------- case ratings (set by an admin in Settings) ----------
+
+STAR_CHOICES = [1 + step / 2 for step in range(9)]        # 1, 1.5, 2 ... 5
+
+
+def clean_stars(value):
+    """A rating from 1 to 5 in half-star steps, or None (not rated) for blank or invalid input."""
+    try:
+        number = round(float(str(value).strip()) * 2) / 2
+    except ValueError:
+        return None
+    return number if 1 <= number <= 5 else None
+
 
 def rating_summary(conn) -> dict:
-    """{case_id: (average stars, number of ratings)} for every case that has been rated."""
-    rows = conn.execute("SELECT case_id, AVG(stars) AS avg, COUNT(*) AS n FROM case_ratings GROUP BY case_id")
-    return {r["case_id"]: (r["avg"], r["n"]) for r in rows}
-
-
-def user_ratings(conn, user_id: int) -> dict:
-    rows = conn.execute("SELECT case_id, stars FROM case_ratings WHERE user_id = ?", (user_id,))
-    return {r["case_id"]: r["stars"] for r in rows}
-
-
-def save_rating(conn, case_id: int, user_id: int, stars: int) -> None:
-    conn.execute(
-        "INSERT INTO case_ratings (case_id, user_id, stars) VALUES (?, ?, ?) "
-        "ON CONFLICT(case_id, user_id) DO UPDATE SET stars = excluded.stars",
-        (case_id, user_id, stars),
-    )
+    """{case_id: (stars, 1)} for every case that has a rating."""
+    rows = conn.execute("SELECT id, stars FROM cases WHERE stars IS NOT NULL")
+    return {r["id"]: (r["stars"], 1) for r in rows}

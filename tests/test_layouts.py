@@ -48,15 +48,16 @@ def test_monday_of_and_label():
     assert layouts.monday_of("not a date") == today - timedelta(days=today.weekday())
 
 
-def test_suggest_uses_the_average_of_staff_ratings():
+def set_stars(conn, case_id, stars):
+    conn.execute("UPDATE cases SET stars = ? WHERE id = ?", (stars, case_id))
+
+
+def test_suggest_uses_each_cases_fixed_rating():
     with fresh_db() as conn:
         for title, pop in (("A", 100), ("B", 50), ("C", 10)):
             add_movie(conn, title, pop, day(10))
-        # Averages: case 1 = 1.0, case 2 = 4.5, case 3 = 3.0
-        for case_id, ann, bo in ((1, 1, 1), (2, 5, 4), (3, 3, None)):
-            cases.save_rating(conn, case_id, 1, ann)
-            if bo:
-                cases.save_rating(conn, case_id, 2, bo)
+        for case_id, stars in ((1, 1.0), (2, 4.5), (3, 3.0)):
+            set_stars(conn, case_id, stars)
         layout_id = layouts.suggest(conn, layouts.monday_of(None))
         assert titles_by_case(conn, layout_id) == {2: "A", 3: "B", 1: "C"}
 
@@ -65,10 +66,28 @@ def test_unrated_cases_use_the_default_stars_setting():
     with fresh_db() as conn:
         for title, pop in (("A", 100), ("B", 50)):
             add_movie(conn, title, pop, day(10))
-        cases.save_rating(conn, 1, 1, 2)            # case 1 rated 2 stars; cases 2 and 3 unrated
+        set_stars(conn, 1, 2.0)                     # case 1 rated 2 stars; cases 2 and 3 unrated
         config.save(default_stars=4.0, max_cases_per_title=1)   # unrated cases now outrank case 1
         layout_id = layouts.suggest(conn, layouts.monday_of(None))
         assert titles_by_case(conn, layout_id) == {2: "A", 3: "B"}
+
+
+def test_ratings_do_not_depend_on_any_user_and_survive_their_deletion():
+    with fresh_db() as conn:
+        conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES ('gone', 'Gone', 'crew', 'x')")
+        set_stars(conn, 1, 5.0)
+        conn.execute("DELETE FROM users")
+        assert cases.rating_summary(conn) == {1: (5.0, 1)}
+
+
+def test_saving_the_cases_keeps_or_changes_ratings_only_when_told_to():
+    with fresh_db() as conn:
+        cases.save_area(conn, "inside", "Inside", 3, ["a", "b", "c"], ["5", "", "9"])
+        assert [c["stars"] for c in cases.list_cases(conn, "inside")] == [5.0, None, None]    # 9 is out of range
+        cases.save_area(conn, "inside", "Inside", 3, ["x", "y", "z"])                          # no ratings sent: unchanged
+        assert [c["stars"] for c in cases.list_cases(conn, "inside")] == [5.0, None, None]
+        cases.save_area(conn, "inside", "Inside", 4, [], ["3.4", "", "", "1"])
+        assert [c["stars"] for c in cases.list_cases(conn, "inside")] == [3.5, None, None, 1.0]
 
 
 def test_suggest_replaces_a_draft_but_never_a_locked_week():

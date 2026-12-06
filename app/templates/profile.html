@@ -15,17 +15,17 @@
   <tbody>
   {% for r in requests_ %}
   <tr>
-    <td>{{ r.created_at[:10] }}</td>
-    <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
-    <td>{{ r.kind_label }}</td>
-    <td>{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
-    <td>{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
+    <td data-label="Asked">{{ r.created_at[:10] }}</td>
+    <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+    <td data-label="Poster">{{ r.kind_label }}</td>
+    <td data-label="Design">{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
+    <td data-label="Outcome">{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
   </tr>
   {% endfor %}
   {% for t in titles %}
   <tr>
-    <td>{{ t.created_at[:10] }}</td><td>{{ t.title }}</td><td>{{ t.kind_label }}</td><td>Any design</td>
-    <td>{% if t.status == 'cancelled' %}Cancelled {{ (t.resolved_at or '')[:10] }}{% else %}Waiting, not in inventory yet{% endif %}</td>
+    <td data-label="Asked">{{ t.created_at[:10] }}</td><td data-label="Movie">{{ t.title }}</td><td data-label="Poster">{{ t.kind_label }}</td><td data-label="Design">Any design</td>
+    <td data-label="Outcome">{% if t.status == 'cancelled' %}Cancelled {{ (t.resolved_at or '')[:10] }}{% else %}Waiting, not in inventory yet{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -49,7 +49,7 @@
   <thead><tr><th>When</th><th>What</th><th>Details</th></tr></thead>
   <tbody>
   {% for e in activity_ %}
-  <tr><td>{{ e.created_at }}</td><td>{{ e.action|replace('_', ' ')|capitalize }}</td><td>{{ e.detail }}</td></tr>
+  <tr><td data-label="When">{{ e.created_at }}</td><td data-label="What">{{ e.action|replace('_', ' ')|capitalize }}</td><td data-label="Details">{{ e.detail }}</td></tr>
   {% endfor %}
   </tbody>
 </table>

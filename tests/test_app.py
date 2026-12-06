@@ -300,15 +300,15 @@ def sign_in_as_crew(client, username="sam"):
     client.post("/password", data={"current": temp, "new": "my-own-pass", "confirm": "my-own-pass"})
 
 
-def test_crew_can_rate_inside_cases_and_the_average_shows(manager):
+def test_admins_set_fixed_case_ratings_in_settings(manager):
     manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2"})
-    manager.post("/ratings", data={"rating_1": "5", "rating_2": "2"})
-    manager.post("/ratings", data={"rating_1": "9", "rating_99": "4", "rating_x": "3"})   # junk is ignored
-    assert "Team average 5.0 from 1 rating" in manager.get("/ratings").text
-    sign_in_as_crew(manager)
-    manager.post("/ratings", data={"rating_1": "3"})
-    assert "Team average 4.0 from 2 ratings" in manager.get("/ratings").text
-
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2", "nickname": ["", ""], "stars": ["5", "2.5"]})
+    page = manager.get("/settings").text
+    assert "Traffic rating" in page and '<option value="5.0" selected>' in page and '<option value="2.5" selected>' in page
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2", "nickname": ["", ""], "stars": ["", "9"]})
+    page = manager.get("/settings").text
+    assert 'selected>5 star' not in page and "selected>2.5" not in page                   # cleared and out-of-range values are dropped
+    assert manager.get("/ratings").status_code == 404                                       # the old ratings page is gone
 
 def test_layout_page_before_and_after_setup(manager):
     assert "No poster cases yet" in manager.get("/layout").text
@@ -347,18 +347,15 @@ def test_suggest_edit_lock_and_unlock_a_week(manager):
     assert "Save changes" in manager.get(week_url).text
 
 
-def test_layout_and_case_ratings_are_for_managers_only(manager):
+def test_layout_is_for_managers_only(manager):
     manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "1"})
     week_url = manager.post("/layout/suggest", data={"week": ""}).headers["location"]
-    assert 'href="/layout"' in manager.get("/requests").text and 'href="/ratings"' in manager.get("/requests").text
+    assert 'href="/layout"' in manager.get("/requests").text and "Case ratings" not in manager.get("/requests").text
     sign_in_as_crew(manager)
-    page = manager.get("/requests").text
-    assert 'href="/layout"' not in page and 'href="/ratings"' not in page
-    for url in (week_url, "/layout", "/ratings"):
+    assert 'href="/layout"' not in manager.get("/requests").text
+    for url in (week_url, "/layout"):
         assert manager.get(url).status_code in (303, 403)
-    assert manager.post("/ratings", data={"rating_1": "5"}).status_code in (303, 403)
     assert manager.post("/layout/suggest", data={"week": ""}).status_code == 403
-
 
 def stub_download(monkeypatch, pictures):
     """Pretend the internet: `pictures` maps a link to the bytes it serves (or an ImageError to raise)."""
@@ -533,7 +530,7 @@ def sign_in_as_boss(client):
 
 def crew_ids(client):
     """{display name: user id} read from the Crew page."""
-    found = re.findall(r'action="/users/(\d+)/priority".*?priority for (\w+)"', client.get("/users").text, re.S)
+    found = re.findall(r'<tr id="user-(\d+)"[^>]*>\s*<td data-label="Name">([^<]+?)\s*(?:<span|</td>)', client.get("/users").text)
     return {name: int(user_id) for user_id, name in found}
 
 
@@ -574,21 +571,20 @@ def test_people_past_the_stock_are_marked_short(manager):
     assert "Not enough left" in page and "1 short" in manager.get("/requests").text
 
 
-def test_priority_changes_who_is_first(manager):
+def test_the_line_follows_when_people_asked_and_there_is_no_priority(manager):
     movie_id = stocked_movie(manager)
     ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
-    first_sign_in(manager, "ann", ann)
-    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
     first_sign_in(manager, "bo", bo)
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
-
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
     sign_in_as_boss(manager)
-    bo_id = crew_ids(manager)["Bo"]
-    manager.post(f"/users/{bo_id}/priority", data={"priority": "1"})
     page = manager.get(f"/movies/{movie_id}").text
-    assert page.index(who("Bo")) < page.index(who("Ann"))        # Bo asked second but now has priority 1
-    manager.post(f"/users/{bo_id}/priority", data={"priority": "12"})
-    assert "from 1 (first in line) to 9" in manager.get("/users").text
+    assert page.index(who("Bo")) < page.index(who("Ann"))           # Bo asked first
+    users = manager.get("/users").text
+    assert "priority" not in users.lower() and "/priority" not in users
+    assert manager.post(f"/users/{crew_ids(manager)['Ann']}/priority", data={"priority": "1"}).status_code in (404, 405)
+    assert "Priority" not in manager.get("/requests/active").text
 
 
 def test_only_managers_hand_posters_over_and_stock_changes(manager):
@@ -821,3 +817,39 @@ def test_settings_are_for_admins_only_and_managers_cannot_touch_admin_accounts(m
     assert manager.post(f"/users/{admin_id}/role", data={"role": "crew"}).status_code == 303
     assert "can't change your own role" in manager.get("/users").text
     assert manager.get("/settings").status_code == 200                  # and is still an admin
+
+
+def test_only_admins_can_delete_deactivated_accounts(manager):
+    movie_id = stocked_movie(manager)
+    ann_temp = make_crew(manager, "ann", "Ann")
+    manager.post("/users", data={"username": "cy", "display_name": "Cy", "role": "crew"})
+    first_sign_in(manager, "ann", ann_temp)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    sign_in_as_boss(manager)
+    ids = crew_ids(manager)
+    assert "/delete" not in manager.get("/users").text.split("Add a crew member")[0]          # nobody is deactivated yet
+    assert manager.post(f"/users/{ids['Ann']}/delete").status_code == 303
+    assert "Deactivate the account first" in manager.get("/users").text
+    assert "Ann" in manager.get("/users").text
+
+    manager.post(f"/users/{ids['Ann']}/active")
+    assert f"/users/{ids['Ann']}/delete" in manager.get("/users").text
+    assert f"/users/{ids['Ann']}/delete" in manager.get("/requests/former-crew").text
+    assert manager.post("/users/1/delete").status_code == 303
+    assert "can't delete your own account" in manager.get("/users").text
+    manager.post(f"/users/{ids['Ann']}/delete")
+    assert "Ann" not in crew_ids(manager) and "Ann" not in manager.get("/requests/former-crew").text
+    assert "Ann" not in manager.get(f"/movies/{movie_id}").text
+    assert "delete_user" in manager.get("/activity").text
+
+    temp = make_manager(manager, "lead", "Lead")
+    manager.post(f"/users/{ids['Cy']}/active")
+    first_sign_in(manager, "lead", temp)
+    assert manager.post(f"/users/{ids['Cy']}/delete").status_code == 403
+    assert "Cy" in crew_ids(manager)
+
+
+def test_pages_have_the_phone_menu_and_labelled_table_cells(manager):
+    page = manager.get("/users").text
+    assert 'name="viewport"' in page and 'id="menu-toggle"' in page and 'for="menu-toggle"' in page
+    assert 'data-label="Username"' in page and "<td>" not in page

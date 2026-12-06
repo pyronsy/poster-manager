@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL CHECK (role IN ('admin', 'manager', 'crew')),
   password_hash TEXT NOT NULL,
   must_change_password INTEGER NOT NULL DEFAULT 0,
-  priority INTEGER NOT NULL DEFAULT 5,   -- place in poster request lines: 1 is first, 9 is last
+  priority INTEGER NOT NULL DEFAULT 5,   -- no longer used: poster lines are ordered by time of request only
   active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -54,10 +54,11 @@ CREATE TABLE IF NOT EXISTS cases (
   area TEXT NOT NULL CHECK (area IN ('inside', 'outdoor')),
   position INTEGER NOT NULL,            -- 1, 2, 3... within the area
   nickname TEXT NOT NULL DEFAULT '',
+  stars REAL CHECK (stars IS NULL OR stars BETWEEN 1 AND 5),   -- traffic rating set by an admin in Settings; empty = use the default
   UNIQUE (area, position)
 );
 
--- Staff star ratings (1-5) of how much traffic each inside case gets. The planner uses the average.
+-- Old per-person ratings. No longer used: case ratings are now one fixed value per case (cases.stars).
 CREATE TABLE IF NOT EXISTS case_ratings (
   case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -82,7 +83,7 @@ CREATE TABLE IF NOT EXISTS layout_slots (
 );
 
 -- A crew member asking for a poster of a movie. Each person can have one request per movie and kind
--- (waiting or already given). Position in the line is worked out from priority, then who asked first.
+-- (waiting or already given). Position in the line is worked out from who asked first.
 CREATE TABLE IF NOT EXISTS poster_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,

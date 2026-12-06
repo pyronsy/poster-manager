@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#1f5fbf">
   <title>{% block title %}Poster Manager{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -11,13 +12,14 @@
 {% if user %}
 <header class="top">
   <a class="brand" href="/">Poster Manager</a>
-  <nav>
+  <input type="checkbox" id="menu-toggle" class="menu-toggle" aria-label="Show menu">
+  <label for="menu-toggle" class="menu-button">Menu</label>
+  <nav id="menu">
     <a href="/">Inventory</a>
     {% if user.is_manager %}<a href="/layout">Layout</a>{% endif %}
     <a href="/requests">Request a Poster</a>
     {% if user.is_manager %}<a href="/requests/active">Active requests</a>{% endif %}
     <a href="/requests/history">Request History</a>
-    {% if user.is_manager %}<a href="/ratings">Case ratings</a>{% endif %}
     {% if user.is_manager %}
     <a href="/users">Crew</a>
     <a href="/requests/former-crew">Former crew</a>

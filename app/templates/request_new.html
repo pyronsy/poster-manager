@@ -4,7 +4,7 @@
 {% block content %}
 <p><a href="/requests">Back to Request a Poster</a></p>
 <h1>Request a poster for {{ movie.title }}</h1>
-<p class="muted">Pick a design, or ask for any design. Your place in line is set by priority, then by when you asked.</p>
+<p class="muted">Pick a design, or ask for any design. Your place in line is set by when you asked.</p>
 {% for q in request_lines if q.designs %}
 <section class="queue">
   <h2>{{ q.label }} posters <span class="muted">{{ q.stock }} in stock, {{ q.waiting|length }} waiting</span></h2>

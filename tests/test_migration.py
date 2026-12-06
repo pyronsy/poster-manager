@@ -108,3 +108,28 @@ def test_old_databases_gain_the_admin_role_and_keep_their_requests():
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         conn.execute("DELETE FROM users WHERE username = 'crew'")                     # cascade still works after the rebuild
         assert conn.execute("SELECT COUNT(*) FROM poster_requests").fetchone()[0] == 0
+
+
+def test_old_per_person_ratings_become_fixed_case_ratings():
+    if db_path().exists():
+        db_path().unlink()
+    old = sqlite3.connect(db_path())
+    old.executescript("""
+        CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+          display_name TEXT NOT NULL, role TEXT NOT NULL, password_hash TEXT NOT NULL);
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('a', 'A', 'manager', 'x');
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('b', 'B', 'crew', 'x');
+        CREATE TABLE cases (id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, position INTEGER NOT NULL,
+          nickname TEXT NOT NULL DEFAULT '', UNIQUE (area, position));
+        INSERT INTO cases (area, position) VALUES ('inside', 1), ('inside', 2), ('inside', 3);
+        CREATE TABLE case_ratings (case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, stars INTEGER NOT NULL, PRIMARY KEY (case_id, user_id));
+        INSERT INTO case_ratings VALUES (1, 1, 5), (1, 2, 4), (2, 1, 2);
+    """)
+    old.commit(); old.close()
+    init_db(); init_db()
+    with db() as conn:
+        stars = [r["stars"] for r in conn.execute("SELECT stars FROM cases ORDER BY id")]
+        assert stars == [4.5, 2.0, None]                       # team averages kept, unrated stays unrated
+        conn.execute("DELETE FROM users")
+        assert [r["stars"] for r in conn.execute("SELECT stars FROM cases ORDER BY id")] == [4.5, 2.0, None]

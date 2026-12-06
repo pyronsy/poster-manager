@@ -9,6 +9,15 @@
 {% for p in people %}
 <section class="queue">
   <h2>{{ p.display_name }} <span class="muted">{{ p.username }}, {{ p.role|capitalize }}</span></h2>
+  {% if user.is_admin %}
+  <details class="inline-details">
+    <summary>Delete this account</summary>
+    <form method="post" action="/users/{{ p.id }}/delete" class="stack">
+      <p class="muted">This permanently deletes {{ p.display_name }} and their request history. It can't be undone.</p>
+      <button>Delete {{ p.display_name }} permanently</button>
+    </form>
+  </details>
+  {% endif %}
   {% if not p.requests %}
   <p class="empty">No requests on record.</p>
   {% else %}
@@ -17,11 +26,11 @@
     <tbody>
     {% for r in p.requests %}
     <tr>
-      <td>{{ r.created_at[:10] }}</td>
-      <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
-      <td>{{ r.kind_label }}</td>
-      <td>{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
-      <td>{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
+      <td data-label="Asked">{{ r.created_at[:10] }}</td>
+      <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+      <td data-label="Poster">{{ r.kind_label }}</td>
+      <td data-label="Design">{{ (r.given_name if r.status == 'given' else r.design_name) or 'Any design' }}</td>
+      <td data-label="Outcome">{% if r.status == 'given' %}Given {{ (r.resolved_at or '')[:10] }}{% elif r.status == 'cancelled' %}Cancelled {{ (r.resolved_at or '')[:10] }}{% else %}Waiting{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>

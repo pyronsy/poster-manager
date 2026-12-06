@@ -5,7 +5,7 @@
 <li class="slot">
   <div class="slot-label">
     <strong>Case {{ c.position }}</strong>{% if c.nickname %} <span>{{ c.nickname }}</span>{% endif %}
-    {% if c.avg %}<span class="rate" title="{{ c.ratings }} rating{{ '' if c.ratings == 1 else 's' }}">★ {{ '%.1f' % c.avg }}</span>{% endif %}
+    {% if c.avg %}<span class="rate" title="Case rating">★ {{ '%.1f' % c.avg }}</span>{% endif %}
   </div>
   <div class="slot-pick">
   {% if c.variant and image_src(c.variant) %}<img class="design small" src="{{ image_src(c.variant) }}" alt="Poster design for {{ c.variant.name }}" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true">{% endif %}
@@ -46,7 +46,7 @@
   <input type="hidden" name="week" value="{{ start }}">
   <button class="primary">Suggest a layout</button>
 </form>
-<p class="muted">Outdoor cases get what's playing, most popular first. Inside cases get what's coming soon, with the most anticipated titles in the highest-rated cases. <a href="/ratings">Rate the cases</a> to tune where those go.</p>
+<p class="muted">Outdoor cases get what's playing, most popular first. Inside cases get what's coming soon, with the most anticipated titles in the highest-rated cases. {% if user.is_admin %}<a href="/settings#cases">Set the case ratings</a> to tune where those go.{% else %}An admin sets the case ratings in Settings.{% endif %}</p>
 {% endif %}
 
 {% else %}

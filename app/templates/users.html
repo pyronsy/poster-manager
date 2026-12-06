@@ -3,13 +3,13 @@
 {% block content %}
 <h1>Crew</h1>
 <table>
-  <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Poster line priority</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead>
   <tbody>
   {% for p in people %}
-  <tr class="{% if not p.active %}inactive{% endif %}">
-    <td>{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}</td>
-    <td>{{ p.username }}</td>
-    <td>
+  <tr id="user-{{ p.id }}" class="{% if not p.active %}inactive{% endif %}">
+    <td data-label="Name">{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}</td>
+    <td data-label="Username">{{ p.username }}</td>
+    <td data-label="Role">
       {% if user.is_admin and p.id != user.id %}
       <form method="post" action="/users/{{ p.id }}/role" class="inline">
         <select name="role" aria-label="Role for {{ p.display_name }}">
@@ -19,26 +19,27 @@
       </form>
       {% else %}{{ p.role|capitalize }}{% endif %}
     </td>
-    <td>
-      <form method="post" action="/users/{{ p.id }}/priority" class="inline">
-        <select name="priority" aria-label="Poster line priority for {{ p.display_name }}">
-          {% for n in range(1, 10) %}<option value="{{ n }}"{% if n == p.priority %} selected{% endif %}>{{ n }}{% if n == 1 %} (first){% elif n == 9 %} (last){% endif %}</option>{% endfor %}
-        </select>
-        <button>Save</button>
-      </form>
-    </td>
-    <td class="actions">
+    <td data-label="" class="actions">
       {% if p.id != user.id and (user.is_admin or p.role == 'crew') %}
       <form method="post" action="/users/{{ p.id }}/reset"><button>Reset password</button></form>
       <form method="post" action="/users/{{ p.id }}/active"><button>{{ 'Deactivate' if p.active else 'Reactivate' }}</button></form>
       {% elif p.id == user.id %}<span class="muted">You</span>{% else %}<span class="muted">Admin only</span>{% endif %}
+      {% if user.is_admin and not p.active and p.id != user.id %}
+      <details class="inline-details">
+        <summary>Delete</summary>
+        <form method="post" action="/users/{{ p.id }}/delete" class="stack">
+          <p class="muted">This permanently deletes {{ p.display_name }} and their request history. It can't be undone.</p>
+          <button>Delete {{ p.display_name }} permanently</button>
+        </form>
+      </details>
+      {% endif %}
     </td>
   </tr>
   {% endfor %}
   </tbody>
 </table>
 
-<p class="muted">Poster line priority decides who comes first when several people ask for the same poster: 1 is first, 9 is last. People with the same priority are served in the order they asked. New people start at 5.</p>
+<p class="muted">Poster lines are first come, first served: everyone is treated equally and the order is set only by when each person asked.</p>
 
 <h2>Add a crew member</h2>
 <p>They sign in with a temporary password shown here once, then choose their own.</p>

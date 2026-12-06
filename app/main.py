@@ -579,7 +579,8 @@ def settings_context() -> dict:
                "step": step, "value": config.get(key)}
               for key, label, help_text, lowest, highest, step in config.TUNING]
     return {"tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
-            "tuning": tuning, "config_problem": config.problem(), "storage": storage.status()}
+            "tuning": tuning, "config_problem": config.problem(), "storage": storage.status(),
+            "star_choices": cases.STAR_CHOICES}
 
 
 @app.get("/settings")
@@ -613,7 +614,8 @@ def settings_tmdb_remove(request: Request, user=Depends(require_admin)):
 
 @app.post("/settings/cases/{area}")
 def settings_cases_save(request: Request, area: str, area_name: str = Form(""), count: int = Form(...),
-                        nickname: list[str] = Form(default=[]), user=Depends(require_admin)):
+                        nickname: list[str] = Form(default=[]), stars: list[str] = Form(default=[]),
+                        user=Depends(require_admin)):
     if area not in cases.AREAS:
         raise HTTPException(status_code=404, detail="Unknown area.")
     if not 0 <= count <= cases.MAX_CASES:
@@ -621,7 +623,7 @@ def settings_cases_save(request: Request, area: str, area_name: str = Form(""), 
         return go(f"/settings#{area}")
     try:
         with db() as conn:
-            cases.save_area(conn, area, area_name, count, nickname)
+            cases.save_area(conn, area, area_name, count, nickname, stars if area == "inside" else None)
             log(conn, user, "update_cases", f"{area}: {count} cases")
     except config.ConfigError as err:
         flash(request, str(err), "error")
@@ -683,41 +685,6 @@ def setup_cases_submit(request: Request, inside_name: str = Form(""), inside_cou
 def setup_cases_skip(request: Request, user=Depends(require_admin)):
     flash(request, "Setup is finished. You can set up your poster cases any time in Settings.")
     return go("/")
-
-
-# ---------- case ratings (everyone) ----------
-
-@app.get("/ratings")
-def ratings_page(request: Request, user=Depends(require_manager)):
-    with db() as conn:
-        summary = cases.rating_summary(conn)
-        mine = cases.user_ratings(conn, user["id"])
-        rows = []
-        for case in cases.list_cases(conn, "inside"):
-            average, count = summary.get(case["id"], (None, 0))
-            rows.append({**case, "mine": mine.get(case["id"]), "avg": average, "n": count})
-    return render(request, "ratings.html", user, rows=rows, area_name=cases.area_name("inside"))
-
-
-@app.post("/ratings")
-async def ratings_save(request: Request, user=Depends(require_manager)):
-    form = await request.form()
-    saved = 0
-    with db() as conn:
-        inside_ids = {case["id"] for case in cases.list_cases(conn, "inside")}
-        for key, value in form.multi_items():
-            if not key.startswith("rating_"):
-                continue
-            try:
-                case_id, stars = int(key[len("rating_"):]), int(value)
-            except ValueError:
-                continue
-            if case_id in inside_ids and 1 <= stars <= 5:
-                cases.save_rating(conn, case_id, user["id"], stars)
-                saved += 1
-        log(conn, user, "rate_cases", f"{saved} ratings saved")
-    flash(request, "Your ratings are saved. The planner uses the team average.")
-    return go("/ratings")
 
 
 # ---------- weekly layout ----------
@@ -1046,24 +1013,6 @@ def undo_request(request: Request, request_id: int, user=Depends(require_manager
     return go(destination)
 
 
-@app.post("/users/{user_id}/priority")
-def set_priority(request: Request, user_id: int, priority: int = Form(...), user=Depends(require_manager)):
-    low, high = poster_requests.PRIORITY_RANGE
-    if not low <= priority <= high:
-        flash(request, f"Priority is a number from {low} (first in line) to {high}.", "error")
-        return go("/users")
-    with db() as conn:
-        target = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
-        if target is None:
-            raise HTTPException(status_code=404, detail="User not found.")
-        conn.execute("UPDATE users SET priority = ? WHERE id = ?", (priority, user_id))
-        log(conn, user, "set_priority", f"{target['username']}: {priority}")
-    flash(request, f"Saved. {target['username']} now has priority {priority}.")
-    return go("/users")
-
-
-# ---------- crew accounts (managers only) ----------
-
 @app.get("/users")
 def users_page(request: Request, user=Depends(require_manager)):
     with db() as conn:
@@ -1135,6 +1084,28 @@ def toggle_active(request: Request, user_id: int, user=Depends(require_manager))
             if dropped:
                 log(conn, user, "cancel_requests", f"{target['username']}: {dropped} waiting requests removed")
     return go("/users")
+
+
+@app.post("/users/{user_id}/delete")
+def delete_user(request: Request, user_id: int, user=Depends(require_admin)):
+    """Permanently remove a deactivated account. Their poster requests go with it."""
+    from urllib.parse import urlparse
+    back = "/requests/former-crew" if urlparse(request.headers.get("referer", "")).path == "/requests/former-crew" else "/users"
+    if user_id == user["id"]:
+        flash(request, "You can't delete your own account.", "error")
+        return go(back)
+    with db() as conn:
+        target = conn.execute("SELECT username, display_name, active FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="User not found.")
+        if target["active"]:
+            flash(request, "Deactivate the account first. Only deactivated accounts can be deleted.", "error")
+            return go(back)
+        requests_gone = conn.execute("SELECT COUNT(*) FROM poster_requests WHERE user_id = ?", (user_id,)).fetchone()[0]
+        conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        log(conn, user, "delete_user", f"{target['username']} (with {requests_gone} poster requests)")
+    flash(request, f"Deleted {target['display_name']} and their request history.")
+    return go(back)
 
 
 @app.post("/users/{user_id}/role")

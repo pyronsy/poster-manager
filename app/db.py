@@ -73,6 +73,12 @@ def init_db() -> None:
             if column not in title_columns:
                 conn.execute(f"ALTER TABLE title_requests ADD COLUMN {column} {kind}")
         upgrade_roles(conn)
+        case_columns = {row["name"] for row in conn.execute("PRAGMA table_info(cases)")}
+        if "stars" not in case_columns:
+            conn.execute("ALTER TABLE cases ADD COLUMN stars REAL CHECK (stars IS NULL OR stars BETWEEN 1 AND 5)")
+            # Keep the planner's behaviour: turn each case's old team average into its fixed rating (nearest half star).
+            conn.execute("""UPDATE cases SET stars = (SELECT MIN(5.0, MAX(1.0, ROUND(AVG(stars) * 2) / 2.0))
+                                                       FROM case_ratings WHERE case_ratings.case_id = cases.id)""")
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if "priority" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN priority INTEGER NOT NULL DEFAULT 5")

@@ -7,19 +7,18 @@
 <p class="empty">No requests are waiting.</p>
 {% else %}
 <table>
-  <thead><tr><th>Movie</th><th>Poster</th><th>#</th><th>Person</th><th>Design</th><th>Priority</th><th>Asked</th><th>Status</th><th>Actions</th></tr></thead>
+  <thead><tr><th>Movie</th><th>Poster</th><th>#</th><th>Person</th><th>Design</th><th>Asked</th><th>Status</th><th>Actions</th></tr></thead>
   <tbody>
   {% for r in rows %}
   <tr>
-    <td><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
-    <td>{{ r.kind_label }}</td>
-    <td>{{ r.position }}</td>
-    <td>{{ r.display_name }}</td>
-    <td>{{ r.design_name or 'Any design' }}</td>
-    <td>{{ r.priority }}</td>
-    <td>{{ r.created_at[:10] }}</td>
-    <td>{% if r.gets %}<span class="pill ok">Gets one</span>{% else %}<span class="pill short">Short</span>{% endif %}</td>
-    <td>
+    <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+    <td data-label="Poster">{{ r.kind_label }}</td>
+    <td data-label="#">{{ r.position }}</td>
+    <td data-label="Person">{{ r.display_name }}</td>
+    <td data-label="Design">{{ r.design_name or 'Any design' }}</td>
+    <td data-label="Asked">{{ r.created_at[:10] }}</td>
+    <td data-label="Status">{% if r.gets %}<span class="pill ok">Gets one</span>{% else %}<span class="pill short">Short</span>{% endif %}</td>
+    <td data-label="Actions">
       {% if r.options %}
       <form method="post" action="/requests/{{ r.id }}/give" class="inline">
         <select name="variant_id" aria-label="Poster to give {{ r.display_name }}">
@@ -53,12 +52,12 @@
 <p class="empty">No requests for titles outside the inventory.</p>
 {% else %}
 <table>
-  <thead><tr><th>Title</th><th>Poster</th><th>Person</th><th>Priority</th><th>Asked</th><th>Actions</th></tr></thead>
+  <thead><tr><th>Title</th><th>Poster</th><th>Person</th><th>Asked</th><th>Actions</th></tr></thead>
   <tbody>
   {% for t in titles %}
   <tr>
-    <td>{{ t.title }}{% if t.release_date %} <span class="muted">({{ t.release_date[:4] }})</span>{% endif %}{% if t.tmdb_id %} <span class="pill">TMDB match</span>{% endif %}</td><td>{{ t.kind_label }}</td><td>{{ t.display_name }}</td><td>{{ t.priority }}</td><td>{{ t.created_at[:10] }}</td>
-    <td>
+    <td data-label="Title">{{ t.title }}{% if t.release_date %} <span class="muted">({{ t.release_date[:4] }})</span>{% endif %}{% if t.tmdb_id %} <span class="pill">TMDB match</span>{% endif %}</td><td data-label="Poster">{{ t.kind_label }}</td><td data-label="Person">{{ t.display_name }}</td><td data-label="Asked">{{ t.created_at[:10] }}</td>
+    <td data-label="Actions">
       <a class="button" href="/movies/add?q={{ t.title|urlencode }}">Add to inventory</a>
       <form method="post" action="/requests/title/{{ t.id }}/cancel" class="inline"><button>Dismiss</button></form>
     </td>

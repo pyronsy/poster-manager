@@ -98,9 +98,9 @@ something at home (a NAS, say), open `config/config.json`, set `"allow_private_i
 - First-run setup wizard, and a Settings page for managers (TMDB key, poster cases)
 - Poster cases: how many inside and outdoor cases you have, an editable name for each area, and a nickname for each case (all under Settings)
 - Weekly layout planner: suggests every case for the week, lets managers edit any case by hand, warns when the plan needs more copies than are in stock, and locks the week when it looks right
-- Staff star ratings (1 to 5) of each inside case's traffic; the planner puts the most anticipated titles in the highest-rated cases
+- A fixed 1 to 5 star traffic rating for each inside case, set by an admin in Settings (it stays as set until changed); the planner puts the most anticipated titles in the highest-rated cases
 - Crew can ask for a title that is not in inventory (nothing is added to inventory; managers see it under Active requests). Only managers add titles.
-- Crew poster requests: anyone can ask for a poster and pick a specific design by its saved picture (or any design), each movie has a separate line for one-sheets and for standees, lines are ordered by a manager-set priority (1 to 9) and then by who asked first, people past the number of copies in stock are shown as short, and a manager marks a poster as given (which takes one copy out of stock; Undo puts it back)
+- Crew poster requests: anyone can ask for a poster and pick a specific design by its saved picture (or any design), each movie has a separate line for one-sheets and for standees, lines are first come, first served (ordered only by when each person asked), people past the number of copies in stock are shown as short, and a manager marks a poster as given (which takes one copy out of stock; Undo puts it back)
 - Movie search through TMDB, or add by hand
 - Poster variants per movie (one-sheet or standee), +/- counts, exact counts, "leave out of case rotation"
 - An optional picture per variant: a manager pastes the web address of a picture of that design, the app saves a copy on the server, and the picture shows on the movie page and in the weekly layout. The copy is kept until that poster is deleted or its picture is changed

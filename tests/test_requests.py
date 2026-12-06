@@ -4,59 +4,59 @@ from app import cases, config, poster_requests as pr
 from app.db import db, db_path, init_db
 
 
-def entry(request_id, priority, asked, **extra):
-    return {"id": request_id, "priority": priority, "created_at": asked, **extra}
+def entry(request_id, asked, **extra):
+    return {"id": request_id, "created_at": asked, **extra}
 
 
-def test_line_is_ordered_by_priority_then_by_who_asked_first():
-    line = pr.rank([entry(1, 5, "2026-12-01 09:00:00"), entry(2, 1, "2026-12-03 09:00:00"),
-                    entry(3, 5, "2026-12-01 08:00:00"), entry(4, 5, "2026-12-01 09:00:00")], {1: 10})
-    assert [r["id"] for r in line] == [2, 3, 1, 4]                 # priority 1 first, then 5s by time, then by id
+def test_line_is_ordered_only_by_when_people_asked():
+    line = pr.rank([entry(1, "2026-12-01 09:00:00"), entry(2, "2026-12-03 09:00:00"),
+                    entry(3, "2026-12-01 08:00:00"), entry(4, "2026-12-01 09:00:00")], {1: 10})
+    assert [r["id"] for r in line] == [3, 1, 4, 2]                 # earliest first; a tie goes to the lower id
     assert [r["position"] for r in line] == [1, 2, 3, 4]
 
 
 def test_only_as_many_people_as_there_are_copies_get_one():
-    line = pr.rank([entry(n, 5, f"2026-12-0{n} 09:00:00") for n in (1, 2, 3, 4)], {1: 2})
+    line = pr.rank([entry(n, f"2026-12-0{n} 09:00:00") for n in (1, 2, 3, 4)], {1: 2})
     assert [r["gets"] for r in line] == [True, True, False, False]
-    assert not any(r["gets"] for r in pr.rank([entry(1, 5, "2026-12-01 09:00:00")], {1: 0}))
-    assert not any(r["gets"] for r in pr.rank([entry(1, 5, "2026-12-01 09:00:00")], {}))
+    assert not any(r["gets"] for r in pr.rank([entry(1, "2026-12-01 09:00:00")], {1: 0}))
+    assert not any(r["gets"] for r in pr.rank([entry(1, "2026-12-01 09:00:00")], {}))
     assert pr.rank([], {1: 3}) == []
 
 
 def test_ranking_does_not_change_the_input():
-    original = [entry(2, 5, "b"), entry(1, 5, "a")]
+    original = [entry(2, "b"), entry(1, "a")]
     pr.rank(original, {1: 1})
     assert [r["id"] for r in original] == [2, 1]
 
 
 def test_a_specific_design_only_gets_a_copy_of_that_design():
-    line = pr.rank([entry(1, 5, "a", variant_id=1), entry(2, 5, "b", variant_id=1), entry(3, 5, "c", variant_id=2)],
+    line = pr.rank([entry(1, "a", variant_id=1), entry(2, "b", variant_id=1), entry(3, "c", variant_id=2)],
                    {1: 1, 2: 1})
     assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(True, 1), (False, None), (True, 2)]
 
 
 def test_a_specific_design_that_is_sold_out_is_short_even_if_others_remain():
-    line = pr.rank([entry(1, 5, "a", variant_id=1)], {1: 0, 2: 5})
+    line = pr.rank([entry(1, "a", variant_id=1)], {1: 0, 2: 5})
     assert line[0]["gets"] is False
 
 
 def test_any_design_avoids_a_design_someone_behind_them_asked_for():
     # Ann takes any; Bo wants design 1 by name. One copy of each: Ann must be steered to design 2.
-    line = pr.rank([entry(1, 5, "a", variant_id=None), entry(2, 5, "b", variant_id=1)], {1: 1, 2: 1})
+    line = pr.rank([entry(1, "a", variant_id=None), entry(2, "b", variant_id=1)], {1: 1, 2: 1})
     assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(True, 2), (True, 1)]
 
 
 def test_any_design_takes_what_is_left_when_nothing_else_is_free():
-    line = pr.rank([entry(1, 5, "a", variant_id=None), entry(2, 5, "b", variant_id=1)], {1: 1})
+    line = pr.rank([entry(1, "a", variant_id=None), entry(2, "b", variant_id=1)], {1: 1})
     assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(False, None), (True, 1)] or \
            [(r["gets"]) for r in line] == [True, False]
     # whichever is chosen, exactly one copy is handed out and nobody gets a design with no stock
     assert sum(r["gets"] for r in line) == 1
 
 
-def test_priority_decides_who_gets_a_contested_design():
-    line = pr.rank([entry(1, 5, "a", variant_id=1), entry(2, 1, "z", variant_id=1)], {1: 1})
-    assert [(r["id"], r["gets"]) for r in line] == [(2, True), (1, False)]
+def test_the_earlier_request_gets_a_contested_design():
+    line = pr.rank([entry(2, "z", variant_id=1), entry(1, "a", variant_id=1)], {1: 1})
+    assert [(r["id"], r["gets"]) for r in line] == [(1, True), (2, False)]
 
 
 @contextmanager
@@ -67,9 +67,9 @@ def fresh_db():
             path.unlink()
     init_db()
     with db() as conn:
-        for name, priority in (("ann", 5), ("bo", 5), ("cy", 1)):
-            conn.execute("INSERT INTO users (username, display_name, role, password_hash, priority) VALUES (?, ?, 'crew', 'x', ?)",
-                         (name, name.title(), priority))
+        for name in ("ann", "bo", "cy"):
+            conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'crew', 'x')",
+                         (name, name.title()))
         conn.execute("INSERT INTO movies (title) VALUES ('Big Movie')")
         conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Teaser', 'one_sheet', 3)")
         conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Final', 'one_sheet', 0)")
@@ -98,12 +98,16 @@ def test_the_two_kinds_have_separate_lines_and_stock():
         assert [r["display_name"] for r in shelter["waiting"]] == ["Bo", "Ann"]   # Bo asked first
 
 
-def test_priority_beats_asking_first():
+def test_asking_first_decides_the_order_for_everyone():
     with fresh_db() as conn:
-        pr.add_request(conn, 1, 1, "bus_shelter")      # Ann, priority 5, asks first
-        pr.add_request(conn, 1, 3, "bus_shelter")      # Cy, priority 1, asks later
+        pr.add_request(conn, 1, 3, "bus_shelter")      # Cy asks first
+        pr.add_request(conn, 1, 1, "bus_shelter")      # Ann asks later
         line = pr.queues_for(conn, 1)[(1, "bus_shelter")]["waiting"]
         assert [r["display_name"] for r in line] == ["Cy", "Ann"] and [r["gets"] for r in line] == [True, False]
+        conn.execute("UPDATE poster_requests SET created_at = '2020-01-01 00:00:00' WHERE user_id = 1")
+        line = pr.queues_for(conn, 1)[(1, "bus_shelter")]["waiting"]
+        assert [r["display_name"] for r in line] == ["Ann", "Cy"]            # only the time matters
+
 
 
 def test_one_request_per_person_movie_and_kind():
@@ -179,7 +183,7 @@ def test_the_overview_covers_every_movie_in_one_pass():
         pr.add_request(conn, 2, 3, "one_sheet")
         queues = pr.queues_for(conn)
         assert {key for key, q in queues.items() if q["waiting"]} == {(1, "one_sheet"), (2, "one_sheet")}
-        assert [r["gets"] for r in queues[(2, "one_sheet")]["waiting"]] == [True, False]   # Cy has priority 1, takes the only copy
+        assert [r["gets"] for r in queues[(2, "one_sheet")]["waiting"]] == [True, False]   # Bo asked first, takes the only copy
 
 
 def test_requests_remember_their_design_and_the_design_must_fit():

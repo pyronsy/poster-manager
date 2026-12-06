@@ -47,6 +47,7 @@
 
 <h2 id="cases">Poster cases</h2>
 <p>Set how many cases you have in each area and nickname them so the crew knows which is which. Lowering a number removes the highest-numbered cases.</p>
+<p>Inside cases also get a traffic rating from 1 star (easy to miss) to 5 stars (the first thing guests see). The planner puts the most anticipated titles in the highest-rated cases. A rating stays exactly as you set it until you change it.</p>
 {% for a in areas %}
 <form method="post" action="/settings/cases/{{ a.key }}" class="case-area" id="{{ a.key }}">
   <h3>{{ a.name }} cases</h3>
@@ -57,7 +58,16 @@
   {% if a.cases %}
   <div class="case-list">
     {% for c in a.cases %}
-    <label>Case {{ c.position }} <input name="nickname" value="{{ c.nickname }}" maxlength="40" placeholder="Nickname, like left of box office"></label>
+    <div class="case-row">
+      <label>Case {{ c.position }} <input name="nickname" value="{{ c.nickname }}" maxlength="40" placeholder="Nickname, like left of box office"></label>
+      {% if a.key == 'inside' %}
+      <label>Traffic rating
+        <select name="stars">
+          <option value="">Not rated (uses the default)</option>
+          {% for n in star_choices %}<option value="{{ n }}"{% if c.stars == n %} selected{% endif %}>{{ '%g' % n }} star{{ '' if n == 1 else 's' }}</option>{% endfor %}
+        </select></label>
+      {% endif %}
+    </div>
     {% endfor %}
   </div>
   {% else %}

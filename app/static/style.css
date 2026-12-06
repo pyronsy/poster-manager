@@ -23,6 +23,8 @@
   }
 }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+img { max-width: 100%; }
 body { margin: 0; background: var(--paper); color: var(--ink); line-height: 1.5; }
 main { max-width: 64rem; margin: 0 auto; padding: 1rem 1rem 3rem; padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px)); }
 h1 { font-size: 1.6rem; margin: 0.5rem 0 1rem; }
@@ -178,3 +180,72 @@ details.inline-details { display: inline-block; }
 details.inline-details summary { cursor: pointer; color: var(--accent); min-height: 2.75rem; display: inline-flex; align-items: center; }
 
 .profile-link { margin-left: auto; font-weight: 600; white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; }
+
+/* ---------- phones and small tablets ---------- */
+.menu-toggle, .menu-button { display: none; }
+.case-row { display: grid; gap: 0.4rem; padding: 0.5rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--card); }
+
+@media (max-width: 48rem) {
+  main { padding: 0.75rem 0.75rem 3rem; padding-left: calc(0.75rem + env(safe-area-inset-left, 0px)); padding-right: calc(0.75rem + env(safe-area-inset-right, 0px)); }
+  h1 { font-size: 1.4rem; }
+
+  /* Top bar: brand, name and a Menu button on one row; the links open underneath. */
+  .top { position: sticky; top: 0; z-index: 10; gap: 0.25rem 0.75rem; }
+  .brand { order: 1; flex: 1; min-height: 2.75rem; display: inline-flex; align-items: center; }
+  .profile-link { order: 2; margin-left: 0; }
+  .menu-button { order: 3; display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line);
+    border-radius: 0.5rem; cursor: pointer; color: var(--ink); background: var(--card); }
+  .menu-toggle { display: block; position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .menu-toggle:focus-visible + .menu-button { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .menu-toggle:checked + .menu-button { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .top nav { order: 4; flex: 1 1 100%; display: none; flex-direction: column; gap: 0; border-top: 1px solid var(--line); margin-top: 0.4rem; }
+  .menu-toggle:checked ~ nav { display: flex; }
+  .top nav a { padding: 0; min-height: 2.9rem; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+
+  /* Buttons and form controls are comfortable to tap, forms use the full width. */
+  .stack, .picker, .narrow { max-width: none; }
+  .narrow { margin: 1rem auto; }
+  .fields label, .search label { flex: 1 1 100%; }
+  .search, .page-head { flex-wrap: wrap; }
+  .search button, .fields button, .stack button { width: 100%; justify-content: center; }
+  form.inline { width: 100%; }
+  form.inline select { flex: 1 1 9rem; min-width: 0; }
+  form.inline button { flex: none; }
+
+  /* Pages built from cards. */
+  .movie-head { flex-direction: column; }
+  .movie-head img { width: 8rem; }
+  .variant { grid-template-columns: 1fr; }
+  .counter { justify-content: space-between; }
+  .result { flex-wrap: wrap; }
+  .result > div { flex: 1 1 10rem; }
+  .result select, .result .button, .result button { flex: 1 1 100%; }
+  .case-list { grid-template-columns: 1fr; }
+  .design-grid { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
+  .design-card { padding: 0.4rem; }
+  .design-picture, .design-blank { width: 4.5rem; height: 6.75rem; }
+  .slot-pick { flex-wrap: wrap; }
+
+  /* Request lines: the person, design and status stack, and actions go on their own row. */
+  .queue-list { padding-left: 1.6rem; }
+  .queue-list li > * { margin-right: 0.5rem; }
+  .queue-actions { margin-left: 0; display: flex; width: 100%; margin-top: 0.4rem; }
+  .request-list li form.inline, .request-list li details { flex: 1 1 100%; }
+
+  /* Tables become one card per row, with the column name in front of each value. */
+  table, thead, tbody, tr, td { display: block; }
+  table { overflow: visible; background: none; border: 0; }
+  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  tr { margin-bottom: 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 0.5rem; overflow: hidden; }
+  td { position: relative; padding: 0.5rem 0.75rem 0.5rem 8.5rem; min-height: 2.5rem; border-bottom: 1px solid var(--line); word-break: break-word; }
+  td:last-child { border-bottom: 0; }
+  td::before { content: attr(data-label); position: absolute; left: 0.75rem; top: 0.5rem; width: 7rem; color: var(--muted); font-size: 0.85rem; }
+  td[data-label=""] { padding-left: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  td[data-label=""]::before { display: none; }
+  td.actions { display: flex; padding-left: 0.75rem; }
+  td.actions::before { display: none; }
+}
+
+@media (min-width: 48.01rem) {
+  .menu-toggle, .menu-button { display: none; }
+}
