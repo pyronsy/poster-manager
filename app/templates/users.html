@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Crew{% endblock %}
+{% block content %}
+<h1>Crew</h1>
+<table>
+  <thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead>
+  <tbody>
+  {% for p in people %}
+  <tr class="{% if not p.active %}inactive{% endif %}">
+    <td>{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}</td>
+    <td>{{ p.username }}</td>
+    <td>{{ 'Manager' if p.role == 'manager' else 'Crew' }}</td>
+    <td class="actions">
+      {% if p.id != user.id %}
+      <form method="post" action="/users/{{ p.id }}/reset"><button>Reset password</button></form>
+      <form method="post" action="/users/{{ p.id }}/active"><button>{{ 'Deactivate' if p.active else 'Reactivate' }}</button></form>
+      {% else %}<span class="muted">You</span>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Add a crew member</h2>
+<p>They sign in with a temporary password shown here once, then choose their own.</p>
+<form method="post" action="/users" class="fields">
+  <label>Username <input name="username" required></label>
+  <label>Name <input name="display_name"></label>
+  <label>Role <select name="role"><option value="crew">Crew</option><option value="manager">Manager</option></select></label>
+  <button class="primary">Create login</button>
+</form>
+{% endblock %}

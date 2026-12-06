@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}Poster Manager{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% if user %}
+<header class="top">
+  <a class="brand" href="/">Poster Manager</a>
+  <nav>
+    <a href="/">Inventory</a>
+    {% if user.role == 'manager' %}
+    <a href="/users">Crew</a>
+    <a href="/activity">Activity</a>
+    {% endif %}
+    <a href="/password">Password</a>
+  </nav>
+  <form method="post" action="/logout"><button class="link">Sign out {{ user.display_name }}</button></form>
+</header>
+{% endif %}
+<main>
+  {% if flash %}<p class="notice {{ flash.kind }}" role="status">{{ flash.text }}</p>{% endif %}
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
+</body>
+</html>

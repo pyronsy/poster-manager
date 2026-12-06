@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Inventory{% endblock %}
+{% block content %}
+{% macro card(m) %}
+<a class="movie status-{{ m.status }}" href="/movies/{{ m.id }}">
+  {% if m.poster_path %}<img src="https://image.tmdb.org/t/p/w154{{ m.poster_path }}" alt="" loading="lazy">{% else %}<div class="noposter" aria-hidden="true"></div>{% endif %}
+  <div class="info">
+    <h3>{{ m.title }}</h3>
+    <span class="pill">{{ m.status_label }}</span>
+    <p>{{ m.total }} in stock</p>
+    {% if m.release_date %}<p class="muted">Opens {{ m.release_date }}</p>{% endif %}
+    {% if m.pull_date %}<p class="muted">Pull {{ m.pull_date }}</p>{% endif %}
+  </div>
+</a>
+{% endmacro %}
+
+<div class="page-head">
+  <h1>Inventory</h1>
+  <a class="button primary" href="/movies/add">Add a movie</a>
+</div>
+
+{% if not stocked and not awaiting %}
+<p class="empty">No movies yet. Add your first one to start tracking posters.</p>
+{% endif %}
+
+<div class="grid">{% for m in stocked %}{{ card(m) }}{% endfor %}</div>
+
+{% if awaiting %}
+<h2>Awaiting stock</h2>
+<p class="muted">These movies have no posters counted yet.</p>
+<div class="grid">{% for m in awaiting %}{{ card(m) }}{% endfor %}</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}{{ movie.title }}{% endblock %}
+{% block content %}
+<section class="movie-head status-{{ movie.status }}">
+  {% if movie.poster_path %}<img src="https://image.tmdb.org/t/p/w185{{ movie.poster_path }}" alt="Poster for {{ movie.title }}">{% endif %}
+  <div>
+    <h1>{{ movie.title }}</h1>
+    <span class="pill">{{ movie.status_label }}</span>
+    <p>{{ movie.total }} in stock</p>
+    <form method="post" action="/movies/{{ movie.id }}/dates" class="fields">
+      <label>Opens <input type="date" name="release_date" value="{{ movie.release_date or '' }}"></label>
+      <label>Pull on <input type="date" name="pull_date" value="{{ movie.pull_date or '' }}"></label>
+      <button>Save dates</button>
+    </form>
+  </div>
+</section>
+
+<h2>Poster variants</h2>
+{% if not variants %}<p class="empty">No variants yet. Add the first one below.</p>{% endif %}
+{% for v in variants %}
+<article class="variant" id="v{{ v.id }}">
+  <div class="variant-name">
+    <strong>{{ v.name }}</strong>
+    <span class="muted">{{ kinds[v.kind] }}</span>
+    {% if not v.in_rotation %}<span class="pill off">Out of case rotation</span>{% endif %}
+  </div>
+  <div class="counter">
+    <form method="post" action="/variants/{{ v.id }}/adjust"><input type="hidden" name="delta" value="-1"><button aria-label="Remove one {{ v.name }}">−</button></form>
+    <output>{{ v.copies }}</output>
+    <form method="post" action="/variants/{{ v.id }}/adjust"><input type="hidden" name="delta" value="1"><button aria-label="Add one {{ v.name }}">+</button></form>
+  </div>
+  <details>
+    <summary>More options</summary>
+    <form method="post" action="/variants/{{ v.id }}/set" class="fields">
+      <label>Set count <input type="number" name="copies" min="0" value="{{ v.copies }}"></label>
+      <button>Save count</button>
+    </form>
+    <form method="post" action="/variants/{{ v.id }}/rotation">
+      <button>{% if v.in_rotation %}Leave out of case rotation{% else %}Put back in case rotation{% endif %}</button>
+    </form>
+    {% if user.role == 'manager' %}
+    <form method="post" action="/variants/{{ v.id }}/delete" onsubmit="return confirm('Delete this variant and its count?')">
+      <button class="danger">Delete variant</button>
+    </form>
+    {% endif %}
+  </details>
+</article>
+{% endfor %}
+
+<h2>Add a variant</h2>
+<form method="post" action="/movies/{{ movie.id }}/variants" class="fields">
+  <label>Name <input name="name" placeholder="Teaser, Final, Character..." required></label>
+  <label>Type
+    <select name="kind">{% for key, label in kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+  </label>
+  <label>Copies <input type="number" name="copies" min="0" value="0"></label>
+  <button class="primary">Add variant</button>
+</form>
+
+{% if user.role == 'manager' %}
+<h2>Remove this movie</h2>
+<form method="post" action="/movies/{{ movie.id }}/delete" onsubmit="return confirm('Delete this movie and all its variants?')">
+  <button class="danger">Delete movie</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Set up{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1>Set up Poster Manager</h1>
+  <p>Create the first manager account. Managers can add crew members and reset their passwords.</p>
+  <form method="post" action="/setup" class="stack">
+    <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" required></label>
+    <label>Your name <input name="display_name" value="{{ display_name or '' }}" autocomplete="name"></label>
+    <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <button class="primary">Create manager account</button>
+  </form>
+</section>
+{% endblock %}

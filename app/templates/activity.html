@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Activity{% endblock %}
+{% block content %}
+<h1>Activity</h1>
+<p class="muted">The last 200 changes, newest first. Times are UTC.</p>
+{% if not entries %}<p class="empty">Nothing has happened yet.</p>{% endif %}
+<table>
+  <thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead>
+  <tbody>
+  {% for e in entries %}
+  <tr><td>{{ e.created_at }}</td><td>{{ e.username }}</td><td>{{ e.action }}</td><td>{{ e.detail }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,20 @@
+services:
+  posters:
+    build:
+      context: .
+      target: run
+    ports:
+      - "8000:8000"
+    environment:
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      TZ: ${TZ:-America/New_York}
+      SECRET_KEY: ${SECRET_KEY:-}
+    volumes:
+      - ./data:/data          # the database lives here; copy this folder to back up
+    restart: unless-stopped
+
+  test:
+    build:
+      context: .
+      target: test
+    profiles: ["test"]        # only runs when asked: docker compose --profile test run --rm test
