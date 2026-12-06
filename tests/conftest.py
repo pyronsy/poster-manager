@@ -5,12 +5,14 @@ import tempfile
 # Point the app at a throwaway data folder BEFORE the app is imported.
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["SECRET_KEY"] = "test-secret"
+os.environ["IN_DOCKER"] = "0"
+os.environ.pop("CONFIG_DIR", None)
 os.environ.pop("TMDB_API_KEY", None)
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, images
+from app import config, images, storage
 from app.db import db_path, init_db
 from app.main import app
 
@@ -23,6 +25,7 @@ def client():
     if config.config_path().exists():
         config.config_path().unlink()
     shutil.rmtree(images.images_dir(), ignore_errors=True)
+    storage.reset()
     init_db()
     return TestClient(app, follow_redirects=False)
 

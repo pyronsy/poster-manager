@@ -2,8 +2,23 @@
 {% block title %}Settings{% endblock %}
 {% block content %}
 <h1>Settings</h1>
-<p class="muted">Settings are saved in <code>config.json</code> in the data folder, so they stay with your database when you back it up.</p>
+<p class="muted">Settings are saved in <code>config.json</code> in the settings folder (see below), so back that folder up along with your data.</p>
 {% if config_problem %}<p class="notice error" role="alert">{{ config_problem }}</p>{% endif %}
+
+<h2 id="storage">Where your data is stored</h2>
+<ul class="plain">
+  {% for f in storage.folders %}
+  <li>{{ f.label }}: <code>{{ f.path }}</code>.
+    {% if f.write_problem %}The app <strong>can't write</strong> to it: {{ f.write_problem }}.
+    {% else %}The app can write to it.{% endif %}
+    {% if storage.in_container %}
+      {% if f.mounted %}It is connected to a folder on the computer running Docker{% if f.mount %} ({{ f.mount.fstype }}, {{ f.mount.root }}){% endif %}, so it survives restarts.
+      {% else %}It is <strong>not</strong> connected to a folder on the computer, so it will be lost when the container is recreated.{% endif %}
+    {% endif %}
+  </li>
+  {% endfor %}
+  <li>Settings file (<code>config.json</code>): {{ 'created' if storage.config_exists else 'not created yet' }}. Database: {{ '%.0f' % (storage.database_bytes / 1024) }} KB. Saved pictures: {{ storage.pictures }}.</li>
+</ul>
 
 <h2>Movie search (TMDB)</h2>
 {% if tmdb_source == 'saved' %}
@@ -22,7 +37,7 @@
     {% if unreachable %}<button name="skip_test" value="1">Save without testing</button>{% endif %}
   </div>
 </form>
-<p class="muted">Get a free key at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>. The key is stored in the app's data folder, so keep that folder private.</p>
+<p class="muted">Get a free key at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>. The key is stored in the settings folder, so keep that folder private.</p>
 
 {% if tmdb_source == 'saved' %}
 <form method="post" action="/settings/tmdb/remove" onsubmit="return confirm('Remove the saved TMDB key? Movie search will stop working.')">

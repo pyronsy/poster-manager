@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, config, images, layouts, tmdb
+from . import cases, config, images, layouts, storage, tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -22,28 +22,20 @@ BASE = Path(__file__).parent
 KINDS = {"one_sheet": "One-sheet", "bus_shelter": "Bus shelter"}
 
 
-def load_secret() -> str:
-    """Key that signs login cookies. Taken from SECRET_KEY, or created once and kept in data/."""
-    from_env = os.environ.get("SECRET_KEY", "")
-    if from_env:
-        return from_env
-    path = data_dir() / "secret_key"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(secrets.token_hex(32))
-    return path.read_text().strip()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    print(storage.describe(), flush=True)        # shows up in `docker compose logs`
     init_db()
-    config.ensure_file()
+    try:
+        config.ensure_file()
+    except config.ConfigError as err:
+        print(f"[poster-manager] {err}", flush=True)
     images.sweep()          # tidy up any picture left behind by an interrupted delete
     yield
 
 
 app = FastAPI(title="Poster Manager", lifespan=lifespan)
-app.add_middleware(SessionMiddleware, secret_key=load_secret(), same_site="lax", max_age=60 * 60 * 24 * 30)
+app.add_middleware(SessionMiddleware, secret_key=config.load_secret(), same_site="lax", max_age=60 * 60 * 24 * 30)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
 
@@ -73,6 +65,7 @@ def render(request: Request, name: str, user=None, status_code: int = 200, **con
     context["user"] = user
     context["flash"] = request.session.pop("flash", None)
     context["kinds"] = KINDS
+    context["storage_warning"] = storage.warning() if user is not None and user["role"] == "manager" else None
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
@@ -506,7 +499,7 @@ def settings_context() -> dict:
                "step": step, "value": config.get(key)}
               for key, label, help_text, lowest, highest, step in config.TUNING]
     return {"tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
-            "tuning": tuning, "config_problem": config.problem()}
+            "tuning": tuning, "config_problem": config.problem(), "storage": storage.status()}
 
 
 @app.get("/settings")

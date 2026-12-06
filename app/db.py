@@ -11,6 +11,11 @@ def data_dir() -> Path:
     return Path(os.environ.get("DATA_DIR", "/data"))
 
 
+def config_dir() -> Path:
+    """Where config.json and the login key live. Defaults to the data folder; Docker sets CONFIG_DIR=/config."""
+    return Path(os.environ.get("CONFIG_DIR") or data_dir())
+
+
 def db_path() -> Path:
     return data_dir() / "posters.db"
 

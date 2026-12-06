@@ -28,6 +28,7 @@
 <main>
   {% if flash %}<p class="notice {{ flash.kind }}" role="status">{{ flash.text }}</p>{% endif %}
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% if storage_warning %}<p class="notice error" role="alert"><strong>Your data may not be saved.</strong> {{ storage_warning }}</p>{% endif %}
   {% block content %}{% endblock %}
 </main>
 <footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>

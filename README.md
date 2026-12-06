@@ -30,15 +30,53 @@ docker compose --profile test run --rm test
 
 Everything should pass. If anything fails after you change something, the failing test names what broke.
 
+## Troubleshooting
+
+**Settings or accounts disappear when the container restarts.** The settings and data folders aren't saved outside the container.
+Managers see a red warning on every page when that is the case, and Settings shows where the data really is.
+
+1. Make sure both folder lines are under `volumes:`. Lines under `environment:` are silently treated as settings, not folders,
+   and nothing is saved. A correct example, using the published image:
+
+   ```yaml
+   services:
+     posters:
+       image: ghcr.io/your-name/poster-manager:main
+       restart: unless-stopped
+       ports:
+         - "8010:8000"
+       environment:
+         - TZ=America/New_York
+       volumes:
+         - ./data/posters:/config
+         - ./data/postersdata:/data
+   ```
+2. Extract the zip first and run Docker from the extracted folder. Don't run it from inside the zip.
+3. Start it with `docker compose up -d` (or `docker compose up --build`) from the folder that holds `docker-compose.yml`.
+   After that, `config` and `data` folders should appear next to that file, and `config.json` appears inside `config` after first start.
+   Don't start it with Docker Desktop's Run button on the image, or from a different compose file: those don't use the
+   `./config:/config` and `./data:/data` lines.
+4. If you use Portainer, Synology Container Manager or similar, relative paths like `./data` may point somewhere
+   unexpected. Replace `./data:/data` with a full path to a folder you choose (on Windows, for example
+   `C:/Users/you/poster-data:/data`).
+5. On Windows, Docker Desktop must be allowed to use the drive the folder is on (Docker Desktop, Settings,
+   Resources, File sharing, or use the WSL 2 backend), and the folder shouldn't be on a network drive.
+
+Useful checks:
+- `docker compose logs posters` shows "[poster-manager] settings folder ..." and "data folder ..." lines saying whether
+  `/config` and `/data` are writable and connected to folders on your computer.
+- `docker compose config` prints the compose file as Docker reads it, and reports typos.
+- `docker compose down` keeps your data. Only deleting the `config` and `data` folders removes it.
+
 ## Backups
 
-All data is in the `data/` folder next to `docker-compose.yml` (the database and `config.json`). Copy that folder to back up; put it back to restore.
+Everything lives in two folders next to `docker-compose.yml`: `config/` (settings and the login key) and `data/` (the database and saved pictures). Copy both to back up; put them back to restore.
 Stop the app first for the safest copy.
 
 ## Settings file
 
-Everything you set in the app (TMDB key, area names, label timing, planner numbers) is saved in `data/config.json`,
-a plain text file next to the database. It is created on first start. To edit it by hand, stop the app first, keep the
+Everything you set in the app (TMDB key, area names, label timing, planner numbers) is saved in `config/config.json`,
+a plain text file in the settings folder (`/config` in Docker). It is created on first start. Updating from an earlier version moves an existing `config.json` and login key over from the data folder automatically. To edit it by hand, stop the app first, keep the
 quotes and commas, then start it again; if the file has a typo the Settings page says so and the app uses the defaults.
 Delete the file to go back to the defaults. It can contain your TMDB key, so don't post it anywhere.
 Installs from earlier versions carry their saved settings over automatically.
@@ -48,11 +86,11 @@ Installs from earlier versions carry their saved settings over automatically.
 Managers can paste an image link on any poster variant. The app downloads the picture and keeps its own copy in
 `data/images/` (so it still shows if the other website changes or goes offline). A copy is deleted automatically when
 the variant or its movie is deleted, or when the picture is replaced or removed; if two variants use the same picture,
-it stays until both are gone. The `data/images/` folder is part of your backup.
+it stays until both are gone. The pictures are in `data/images/`, which is part of your backup.
 
 Because the server fetches whatever address a manager types, it only accepts JPEG, PNG, GIF and WebP pictures up to 8 MB,
 only the standard web ports, and refuses links to private addresses on your own network. If your pictures live on
-something at home (a NAS, say), open `data/config.json`, set `"allow_private_image_hosts"` to `true`, and restart.
+something at home (a NAS, say), open `config/config.json`, set `"allow_private_image_hosts"` to `true`, and restart.
 
 ## What's built
 
@@ -78,10 +116,10 @@ Not built yet: crew poster requests, live sync between devices, home-screen inst
 | When "upcoming" / "leaving soon" start | the two numbers at the top of `app/status.py` |
 | What a page does | `app/main.py` |
 | Database layout | `app/schema.sql` |
-| When "upcoming" / "leaving soon" start, and how the planner weighs titles | Settings, or the numbers in `data/config.json` |
+| When "upcoming" / "leaving soon" start, and how the planner weighs titles | Settings, or the numbers in `config/config.json` |
 | The planner's ranking rules (not just its numbers) | `app/planner.py` |
 | Starting case counts offered by the wizard | `DEFAULT_COUNTS` in `app/cases.py` |
-| Settings saved in the app (TMDB key, area names, label timing, planner numbers) | `data/config.json` |
+| Settings saved in the app (TMDB key, area names, label timing, planner numbers) | `config/config.json` |
 
 ## Before putting it on the internet
 

@@ -1,14 +1,15 @@
-"""Settings kept in a plain file: data/config.json (next to the database).
+"""Settings kept in a plain file: config.json in the settings folder (/config in Docker).
 
 The Settings page reads and writes this file, and you can edit it by hand too: stop the app first,
 keep the quotes and commas, then start the app again. Delete the file to go back to the defaults.
 """
 import json
 import os
+import secrets
 import sqlite3
 import threading
 
-from .db import data_dir, db
+from .db import config_dir, data_dir, db
 
 DEFAULTS = {
     "tmdb_api_key": "",
@@ -51,7 +52,29 @@ _cache = {"stamp": None, "data": None, "problem": None}
 
 
 def config_path():
-    return data_dir() / "config.json"
+    return config_dir() / "config.json"
+
+
+def reset_cache() -> None:
+    with _lock:
+        _cache.update(stamp=None, data=None, problem=None)
+
+
+def load_secret() -> str:
+    """The key that signs login cookies: SECRET_KEY if set, otherwise one created once and kept next to config.json."""
+    from_env = os.environ.get("SECRET_KEY", "")
+    if from_env:
+        return from_env
+    path = config_dir() / "secret_key"
+    try:
+        if not path.exists():
+            old = data_dir() / "secret_key"             # earlier versions kept it in the data folder
+            key = old.read_text().strip() if old != path and old.exists() else secrets.token_hex(32)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(key)
+        return path.read_text().strip()
+    except OSError:
+        return secrets.token_hex(32)       # can't save it: people sign in again after a restart, but the app still starts
 
 
 def _stamp(path):
@@ -114,12 +137,16 @@ def _write(data: dict) -> None:
     for key, value in data.items():           # keep anything extra someone added by hand
         ordered.setdefault(key, value)
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
     try:
-        os.chmod(temp, 0o600)                  # the file can hold the TMDB key
-    except OSError:
-        pass
-    os.replace(temp, path)                     # swap in whole, so a crash can't leave half a file
+        temp.write_text(json.dumps(ordered, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(temp, 0o600)              # the file can hold the TMDB key
+        except OSError:
+            pass
+        os.replace(temp, path)                 # swap in whole, so a crash can't leave half a file
+    except OSError as err:
+        raise ConfigError(f"Couldn't save settings to {path}: {err.strerror or err}. "
+                          "Check that the settings folder is writable.")
     with _lock:
         _cache.update(stamp=_stamp(path), data=ordered, problem=None)
 
@@ -148,6 +175,14 @@ def tuning_problem(values: dict):
 def ensure_file() -> None:
     """Create config.json on first start, carrying over settings older versions kept in the database."""
     if config_path().exists():
+        return
+    old = data_dir() / "config.json"
+    if old != config_path() and old.exists():           # an earlier version kept the file in the data folder
+        try:
+            carried = json.loads(old.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            carried = {}
+        _write(carried if isinstance(carried, dict) else {})
         return
     carried = {}
     try:

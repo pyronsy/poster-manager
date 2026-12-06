@@ -1,7 +1,7 @@
 import json
 import re
 
-from app import config, images, tmdb
+from app import config, images, storage, tmdb
 from app.db import db
 
 
@@ -485,3 +485,18 @@ def test_layout_shows_the_saved_picture(manager, monkeypatch):
     week_url = manager.post("/layout/suggest", data={"week": ""}).headers["location"]
     [name] = saved_files()
     assert f'src="/images/{name}"' in manager.get(week_url).text
+
+
+# ---------- storage warning ----------
+
+def test_managers_see_a_warning_when_data_is_not_saved_outside_the_container(manager, monkeypatch):
+    monkeypatch.setattr(storage, "warning", lambda: "The data folder (/data) isn't connected to a folder on your computer")
+    assert "Your data may not be saved" in manager.get("/").text
+    sign_in_as_crew(manager)
+    assert "Your data may not be saved" not in manager.get("/").text
+
+
+def test_no_warning_when_storage_is_fine(manager):
+    assert "Your data may not be saved" not in manager.get("/").text
+    page = manager.get("/settings").text
+    assert "Where your data is stored" in page and "The app can write to it" in page
