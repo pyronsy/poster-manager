@@ -8,12 +8,12 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, config, layouts, tmdb
+from . import cases, config, images, layouts, tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -38,6 +38,7 @@ def load_secret() -> str:
 async def lifespan(app: FastAPI):
     init_db()
     config.ensure_file()
+    images.sweep()          # tidy up any picture left behind by an interrupted delete
     yield
 
 
@@ -45,6 +46,16 @@ app = FastAPI(title="Poster Manager", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=load_secret(), same_site="lax", max_age=60 * 60 * 24 * 30)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
+
+
+def image_src(variant) -> str:
+    """Where a variant's picture is loaded from: our saved copy if there is one, else the original link."""
+    if variant.get("image_file"):
+        return f"/images/{variant['image_file']}"
+    return variant.get("image_url") or ""
+
+
+templates.env.globals["image_src"] = image_src
 
 
 # ---------- small helpers ----------
@@ -77,6 +88,18 @@ def clean_date(value: str):
         return None, None
     if parse_date(value) is None:
         return None, f"\u201c{value}\u201d isn't a valid date. Use year-month-day, like 2026-12-25."
+    return value, None
+
+
+def clean_image_url(value: str):
+    """Return (link or None, problem message or None). Only web links (http or https) are accepted."""
+    value = value.strip()
+    if not value:
+        return None, None
+    if len(value) > 500:
+        return None, "That image link is too long (500 characters at most)."
+    if not re.match(r"https?://[^\s]+$", value, re.IGNORECASE):
+        return None, "Image links must start with http:// or https:// and have no spaces."
     return value, None
 
 
@@ -305,23 +328,52 @@ def delete_movie(request: Request, movie_id: int, user=Depends(require_manager))
         movie = get_movie(conn, movie_id)
         conn.execute("DELETE FROM movies WHERE id = ?", (movie_id,))
         log(conn, user, "delete_movie", movie["title"])
+    images.sweep()                      # its saved pictures go with it
     flash(request, f"Deleted {movie['title']}.")
     return go("/")
 
 
+def apply_variant_image(user, variant_id: int, image):
+    """Download and keep the picture at `image` for a variant (or clear it when `image` is None).
+    Returns a message if something went wrong, otherwise None."""
+    try:
+        data = images.download(image) if image else None
+        with images.lock:
+            name = images.store(data) if data else None
+            with db() as conn:
+                row = conn.execute("SELECT name FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
+                if row is None:
+                    return "That variant no longer exists."
+                conn.execute("UPDATE poster_variants SET image_url = ?, image_file = ? WHERE id = ?",
+                             (image, name, variant_id))
+                log(conn, user, "set_variant_image", f"{row['name']}: picture {'saved' if image else 'removed'}")
+            images.sweep()          # deletes the old copy if nothing else uses it
+    except images.ImageError as err:
+        return str(err)
+    return None
+
+
 @app.post("/movies/{movie_id}/variants")
 def add_variant(request: Request, movie_id: int, name: str = Form(...), kind: str = Form("one_sheet"),
-                copies: int = Form(0), user=Depends(require_user)):
+                copies: int = Form(0), image_url: str = Form(""), user=Depends(require_user)):
     name = name.strip()
+    image, problem = clean_image_url(image_url) if user["role"] == "manager" else (None, None)
     if not name or kind not in KINDS:
-        flash(request, "Give the variant a name (for example, Teaser or Final one-sheet).", "error")
+        problem = "Give the variant a name (for example, Teaser or Final one-sheet)."
+    if problem:
+        flash(request, problem, "error")
         return go(f"/movies/{movie_id}")
     with db() as conn:
         movie = get_movie(conn, movie_id)
         cur = conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (?, ?, ?, ?)",
                            (movie_id, name, kind, max(0, copies)))
+        variant_id = cur.lastrowid
         log(conn, user, "add_variant", f"{movie['title']}: {name} ({KINDS[kind]}), {max(0, copies)} copies")
-    return go(f"/movies/{movie_id}#v{cur.lastrowid}")
+    if image:
+        problem = apply_variant_image(user, variant_id, image)
+        if problem:
+            flash(request, f"Added the variant, but its picture wasn't saved. {problem}", "error")
+    return go(f"/movies/{movie_id}#v{variant_id}")
 
 
 @app.post("/variants/{variant_id}/adjust")
@@ -344,6 +396,46 @@ def set_variant(variant_id: int, copies: int = Form(...), user=Depends(require_u
     return go(f"/movies/{movie_id}#v{variant_id}")
 
 
+@app.post("/variants/{variant_id}/image")
+def set_variant_image(request: Request, variant_id: int, image_url: str = Form(""), user=Depends(require_manager)):
+    image, problem = clean_image_url(image_url)
+    with db() as conn:
+        movie_id = variant_movie_id(conn, variant_id)
+    back = f"/movies/{movie_id}#v{variant_id}"
+    problem = problem or apply_variant_image(user, variant_id, image)
+    if problem:
+        flash(request, problem, "error")
+    else:
+        flash(request, "Picture saved." if image else "Picture removed.")
+    return go(back)
+
+
+@app.post("/variants/{variant_id}/image/refresh")
+def refresh_variant_image(request: Request, variant_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        movie_id = variant_movie_id(conn, variant_id)
+        row = conn.execute("SELECT image_url FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
+    back = f"/movies/{movie_id}#v{variant_id}"
+    if not row["image_url"]:
+        flash(request, "This variant has no image link yet.", "error")
+        return go(back)
+    problem = apply_variant_image(user, variant_id, row["image_url"])
+    if problem:
+        flash(request, problem, "error")
+    else:
+        flash(request, "Downloaded a fresh copy of the picture.")
+    return go(back)
+
+
+@app.get("/images/{name}")
+def serve_image(name: str, user=Depends(require_user)):
+    if not images.NAME_RE.match(name) or not (images.images_dir() / name).is_file():
+        raise HTTPException(status_code=404, detail="Picture not found.")
+    return FileResponse(images.images_dir() / name, media_type=images.TYPES[name.rsplit(".", 1)[1]],
+                        headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                 "X-Content-Type-Options": "nosniff"})   # the name is its own fingerprint, so it never changes
+
+
 @app.post("/variants/{variant_id}/rotation")
 def toggle_rotation(variant_id: int, user=Depends(require_user)):
     with db() as conn:
@@ -361,6 +453,7 @@ def delete_variant(variant_id: int, user=Depends(require_manager)):
         row = conn.execute("SELECT name FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
         conn.execute("DELETE FROM poster_variants WHERE id = ?", (variant_id,))
         log(conn, user, "delete_variant", row["name"])
+    images.sweep()                      # its saved picture goes with it
     return go(f"/movies/{movie_id}")
 
 

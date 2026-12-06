@@ -20,9 +20,13 @@
 {% for v in variants %}
 <article class="variant" id="v{{ v.id }}">
   <div class="variant-name">
-    <strong>{{ v.name }}</strong>
-    <span class="muted">{{ kinds[v.kind] }}</span>
-    {% if not v.in_rotation %}<span class="pill off">Out of case rotation</span>{% endif %}
+    {% set src = image_src(v) %}
+    {% if src %}<a href="{{ src }}" target="_blank" rel="noopener noreferrer"><img class="design" src="{{ src }}" alt="Poster design for {{ v.name }}" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true"></a>{% endif %}
+    <div>
+      <strong>{{ v.name }}</strong>
+      <span class="muted">{{ kinds[v.kind] }}</span>
+      {% if not v.in_rotation %}<span class="pill off">Out of case rotation</span>{% endif %}
+    </div>
   </div>
   <div class="counter">
     <form method="post" action="/variants/{{ v.id }}/adjust"><input type="hidden" name="delta" value="-1"><button aria-label="Remove one {{ v.name }}">−</button></form>
@@ -35,6 +39,19 @@
       <label>Set count <input type="number" name="copies" min="0" value="{{ v.copies }}"></label>
       <button>Save count</button>
     </form>
+    {% if user.role == 'manager' %}
+    <form method="post" action="/variants/{{ v.id }}/image" class="fields">
+      <label>Image link <input type="url" name="image_url" value="{{ v.image_url or '' }}" placeholder="https://..." maxlength="500"></label>
+      <button>{% if v.image_url %}Save link{% else %}Add image{% endif %}</button>
+    </form>
+    <p class="muted">Paste the web address of a picture of this design. The app saves a copy and keeps it until this poster is deleted or its picture is changed. Leave the box blank and save to remove the picture.</p>
+    {% if v.image_url and not v.image_file %}
+    <p class="muted">This picture is still loaded from the other website. Download a copy to keep it safe if that site changes.</p>
+    {% endif %}
+    {% if v.image_url %}
+    <form method="post" action="/variants/{{ v.id }}/image/refresh"><button>Download the picture again</button></form>
+    {% endif %}
+    {% endif %}
     <form method="post" action="/variants/{{ v.id }}/rotation">
       <button>{% if v.in_rotation %}Leave out of case rotation{% else %}Put back in case rotation{% endif %}</button>
     </form>
@@ -54,6 +71,7 @@
     <select name="kind">{% for key, label in kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
   </label>
   <label>Copies <input type="number" name="copies" min="0" value="0"></label>
+  {% if user.role == 'manager' %}<label>Image link (optional) <input type="url" name="image_url" placeholder="https://..." maxlength="500"></label>{% endif %}
   <button class="primary">Add variant</button>
 </form>
 

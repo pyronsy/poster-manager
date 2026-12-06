@@ -1,7 +1,8 @@
 import json
 import re
 
-from app import config, tmdb
+from app import config, images, tmdb
+from app.db import db
 
 
 def test_health(client):
@@ -353,3 +354,134 @@ def test_crew_can_view_but_not_change_layouts(manager):
     page = manager.get(week_url).text
     assert "Poster layout" in page and "Save changes" not in page and "Suggest again" not in page
     assert manager.post("/layout/suggest", data={"week": ""}).status_code == 403
+
+
+# ---------- pictures on variants (saved copies) ----------
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"a" * 64
+PNG_TWO = b"\x89PNG\r\n\x1a\n" + b"b" * 64
+LINK = "https://example.com/teaser.png"
+
+
+def stub_download(monkeypatch, pictures):
+    """Pretend the internet: `pictures` maps a link to the bytes it serves (or an ImageError to raise)."""
+    def fake(url):
+        result = pictures[url]
+        if isinstance(result, Exception):
+            raise result
+        return result
+    monkeypatch.setattr(images, "download", fake)
+
+
+def saved_files():
+    folder = images.images_dir()
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def add_variant_with_link(client, movie_id, link=LINK, name="Teaser", copies="2"):
+    response = client.post(f"/movies/{movie_id}/variants",
+                           data={"name": name, "kind": "one_sheet", "copies": copies, "image_url": link})
+    return int(response.headers["location"].split("#v")[1])
+
+
+def test_a_manager_link_is_downloaded_kept_and_served(manager, monkeypatch):
+    stub_download(monkeypatch, {LINK: PNG})
+    movie_id = add_movie(manager)
+    add_variant_with_link(manager, movie_id)
+    [name] = saved_files()
+    assert f'src="/images/{name}"' in manager.get(f"/movies/{movie_id}").text
+
+    served = manager.get(f"/images/{name}")
+    assert served.status_code == 200 and served.content == PNG
+    assert served.headers["content-type"] == "image/png" and served.headers["x-content-type-options"] == "nosniff"
+    assert manager.get("/images/notes.txt").status_code == 404
+    assert manager.get("/images/" + "0" * 64 + ".png").status_code == 404
+    manager.post("/logout")
+    assert manager.get(f"/images/{name}").status_code == 303        # pictures need a login too
+
+
+def test_replacing_or_removing_a_picture_deletes_the_old_copy(manager, monkeypatch):
+    stub_download(monkeypatch, {LINK: PNG, "https://example.com/final.png": PNG_TWO})
+    movie_id = add_movie(manager)
+    variant_id = add_variant_with_link(manager, movie_id)
+    [first] = saved_files()
+
+    manager.post(f"/variants/{variant_id}/image", data={"image_url": "https://example.com/final.png"})
+    [second] = saved_files()
+    assert second != first                                          # the old copy is gone, the new one is kept
+
+    manager.post(f"/variants/{variant_id}/image", data={"image_url": ""})
+    assert saved_files() == []
+    assert '<img class="design"' not in manager.get(f"/movies/{movie_id}").text
+
+
+def test_deleting_a_variant_or_movie_deletes_its_copy_but_shared_copies_stay(manager, monkeypatch):
+    stub_download(monkeypatch, {LINK: PNG, "https://example.com/other.png": PNG_TWO})
+    movie_id = add_movie(manager)
+    one = add_variant_with_link(manager, movie_id, LINK, "Teaser")
+    two = add_variant_with_link(manager, movie_id, LINK, "Teaser copy")        # the very same picture
+    three = add_variant_with_link(manager, movie_id, "https://example.com/other.png", "Final")
+    assert len(saved_files()) == 2                                  # the shared picture is only stored once
+
+    manager.post(f"/variants/{one}/delete")
+    assert len(saved_files()) == 2                                  # still used by the other variant
+    manager.post(f"/variants/{two}/delete")
+    assert len(saved_files()) == 1                                  # no longer used, so it's removed
+    manager.post(f"/movies/{movie_id}/delete")
+    assert saved_files() == []
+
+
+def test_a_failed_download_keeps_the_variant_and_explains(manager, monkeypatch):
+    stub_download(monkeypatch, {LINK: images.ImageError("That link isn't a JPEG, PNG, GIF or WebP picture.")})
+    movie_id = add_movie(manager)
+    add_variant_with_link(manager, movie_id)
+    page = manager.get(f"/movies/{movie_id}").text
+    assert "Teaser" in page and "picture wasn't saved" in page and "isn't a JPEG" in page
+    assert saved_files() == []
+
+
+def test_a_badly_formed_link_is_refused_before_anything_is_added(manager):
+    movie_id = add_movie(manager)
+    manager.post(f"/movies/{movie_id}/variants",
+                 data={"name": "Teaser", "kind": "one_sheet", "copies": "1", "image_url": "javascript:alert(1)"})
+    page = manager.get(f"/movies/{movie_id}").text
+    assert "must start with http" in page and "No variants yet" in page
+
+
+def test_crew_cannot_add_or_change_pictures(manager, monkeypatch):
+    calls = []
+    monkeypatch.setattr(images, "download", lambda url: calls.append(url) or PNG)
+    movie_id = add_movie(manager)
+    variant_id = add_variant_with_link(manager, movie_id)
+    assert len(calls) == 1
+    sign_in_as_crew(manager)
+
+    assert manager.post(f"/variants/{variant_id}/image", data={"image_url": "https://example.com/x.png"}).status_code == 403
+    assert manager.post(f"/variants/{variant_id}/image/refresh").status_code == 403
+    add_variant_with_link(manager, movie_id, "https://example.com/y.png", "Crew made")   # the form field is manager-only
+    assert len(calls) == 1 and "Crew made" in manager.get(f"/movies/{movie_id}").text
+    assert 'name="image_url"' not in manager.get(f"/movies/{movie_id}").text
+
+
+def test_older_hotlinked_pictures_can_be_downloaded_later(manager, monkeypatch):
+    movie_id = add_movie(manager)
+    variant_id = add_variant_with_link(manager, movie_id, "")
+    with db() as conn:                                              # what an earlier version left behind
+        conn.execute("UPDATE poster_variants SET image_url = ? WHERE id = ?", (LINK, variant_id))
+    page = manager.get(f"/movies/{movie_id}").text
+    assert f'src="{LINK}"' in page and "still loaded from the other website" in page
+
+    stub_download(monkeypatch, {LINK: PNG})
+    manager.post(f"/variants/{variant_id}/image/refresh")
+    [name] = saved_files()
+    assert f'src="/images/{name}"' in manager.get(f"/movies/{movie_id}").text
+
+
+def test_layout_shows_the_saved_picture(manager, monkeypatch):
+    stub_download(monkeypatch, {LINK: PNG})
+    manager.post("/settings/cases/outdoor", data={"area_name": "Outdoor", "count": "1"})
+    movie_id = add_movie(manager, release="2000-01-01")
+    add_variant_with_link(manager, movie_id, copies="1")
+    week_url = manager.post("/layout/suggest", data={"week": ""}).headers["location"]
+    [name] = saved_files()
+    assert f'src="/images/{name}"' in manager.get(week_url).text

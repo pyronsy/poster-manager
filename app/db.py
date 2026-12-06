@@ -36,6 +36,11 @@ def db():
 def init_db() -> None:
     with db() as conn:
         conn.executescript(SCHEMA.read_text())
+        # Databases made by earlier versions don't have the newest columns yet. Add them.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(poster_variants)")}
+        for column in ("image_url", "image_file"):
+            if column not in columns:
+                conn.execute(f"ALTER TABLE poster_variants ADD COLUMN {column} TEXT")
 
 
 def log(conn, user, action: str, detail: str = "") -> None:

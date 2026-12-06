@@ -137,3 +137,9 @@ legend { padding: 0 0.4rem; font-weight: 600; }
 .warn { grid-column: 1 / -1; margin: 0; color: var(--danger); font-size: 0.9rem; }
 .layout-actions { margin-top: 1.5rem; }
 @media (max-width: 34rem) { .slot { grid-template-columns: 1fr; } }
+
+.variant-name { display: flex; gap: 0.75rem; align-items: center; }
+.design { width: 4rem; height: 6rem; object-fit: cover; border-radius: 0.25rem; background: var(--line); display: block; }
+.design.small { width: 2.5rem; height: 3.75rem; flex: none; }
+.slot-pick { display: flex; gap: 0.6rem; align-items: center; min-width: 0; }
+.slot-pick select { flex: 1; min-width: 0; }

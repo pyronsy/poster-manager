@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 
 # Point the app at a throwaway data folder BEFORE the app is imported.
@@ -9,7 +10,7 @@ os.environ.pop("TMDB_API_KEY", None)
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config
+from app import config, images
 from app.db import db_path, init_db
 from app.main import app
 
@@ -21,6 +22,7 @@ def client():
         db_path().unlink()
     if config.config_path().exists():
         config.config_path().unlink()
+    shutil.rmtree(images.images_dir(), ignore_errors=True)
     init_db()
     return TestClient(app, follow_redirects=False)
 

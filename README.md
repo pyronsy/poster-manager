@@ -43,6 +43,17 @@ quotes and commas, then start it again; if the file has a typo the Settings page
 Delete the file to go back to the defaults. It can contain your TMDB key, so don't post it anywhere.
 Installs from earlier versions carry their saved settings over automatically.
 
+## Poster pictures
+
+Managers can paste an image link on any poster variant. The app downloads the picture and keeps its own copy in
+`data/images/` (so it still shows if the other website changes or goes offline). A copy is deleted automatically when
+the variant or its movie is deleted, or when the picture is replaced or removed; if two variants use the same picture,
+it stays until both are gone. The `data/images/` folder is part of your backup.
+
+Because the server fetches whatever address a manager types, it only accepts JPEG, PNG, GIF and WebP pictures up to 8 MB,
+only the standard web ports, and refuses links to private addresses on your own network. If your pictures live on
+something at home (a NAS, say), open `data/config.json`, set `"allow_private_image_hosts"` to `true`, and restart.
+
 ## What's built
 
 - Manager and crew logins; managers create accounts and reset passwords; new people choose their own password at first sign-in
@@ -52,6 +63,7 @@ Installs from earlier versions carry their saved settings over automatically.
 - Staff star ratings (1 to 5) of each inside case's traffic; the planner puts the most anticipated titles in the highest-rated cases
 - Movie search through TMDB, or add by hand
 - Poster variants per movie (one-sheet or bus shelter), +/- counts, exact counts, "leave out of case rotation"
+- An optional picture per variant: a manager pastes the web address of a picture of that design, the app saves a copy on the server, and the picture shows on the movie page and in the weekly layout. The copy is kept until that poster is deleted or its picture is changed
 - Run status per movie (later release, upcoming, showing, leaving soon, pull now) and an Awaiting stock list
 - Activity log of who changed what
 

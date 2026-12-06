@@ -19,6 +19,7 @@ DEFAULTS = {
     "anticipation_decay_days": 30,   # days from opening at which a title counts half as much as one opening today
     "max_cases_per_title": 2,        # most cases one movie may fill in the same area
     "default_stars": 3.0,            # traffic weight of an inside case nobody has rated
+    "allow_private_image_hosts": False,   # true lets image links point at devices on your own network (like a NAS)
 }
 
 # The numbers managers can change on the Settings page: (key, label, help, lowest, highest, step)

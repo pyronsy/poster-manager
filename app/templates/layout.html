@@ -7,6 +7,8 @@
     <strong>Case {{ c.position }}</strong>{% if c.nickname %} <span>{{ c.nickname }}</span>{% endif %}
     {% if c.avg %}<span class="rate" title="{{ c.ratings }} rating{{ '' if c.ratings == 1 else 's' }}">★ {{ '%.1f' % c.avg }}</span>{% endif %}
   </div>
+  <div class="slot-pick">
+  {% if c.variant and image_src(c.variant) %}<img class="design small" src="{{ image_src(c.variant) }}" alt="Poster design for {{ c.variant.name }}" loading="lazy" referrerpolicy="no-referrer" onerror="this.hidden=true">{% endif %}
   {% if editable %}
   <input type="hidden" name="case_id" value="{{ c.id }}">
   <select name="variant_id" aria-label="Poster for case {{ c.position }}">
@@ -22,6 +24,7 @@
   {% else %}
   <div class="slot-poster">{% if c.variant %}{{ c.variant.title }}, {{ c.variant.name }}{% else %}<span class="muted">Empty</span>{% endif %}</div>
   {% endif %}
+  </div>
   {% if c.warning %}<p class="warn">{{ c.warning }}</p>{% endif %}
 </li>
 {% endmacro %}

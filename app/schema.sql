@@ -28,7 +28,9 @@ CREATE TABLE IF NOT EXISTS poster_variants (
   name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
   copies INTEGER NOT NULL DEFAULT 0 CHECK (copies >= 0),
-  in_rotation INTEGER NOT NULL DEFAULT 1
+  in_rotation INTEGER NOT NULL DEFAULT 1,
+  image_url TEXT,               -- optional link to a picture of this design
+  image_file TEXT               -- the saved copy of that picture, in data/images/
 );
 
 CREATE TABLE IF NOT EXISTS audit_log (

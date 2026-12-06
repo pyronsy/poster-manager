@@ -100,7 +100,7 @@ def build_view(conn, layout, reference: date) -> dict:
 
     variants = {}
     for r in conn.execute(
-            """SELECT v.id, v.name, v.kind, v.copies, v.in_rotation,
+            """SELECT v.id, v.name, v.kind, v.copies, v.in_rotation, v.image_url, v.image_file,
                       m.id AS movie_id, m.title, m.release_date, m.pull_date
                FROM poster_variants v JOIN movies m ON m.id = v.movie_id
                ORDER BY m.title COLLATE NOCASE, v.kind, v.name"""):
