@@ -662,3 +662,12 @@ def test_request_tabs_and_who_can_see_them(manager):
     assert manager.get("/requests/active").status_code in (303, 403)
     assert manager.get("/requests/former-crew").status_code in (303, 403)
     assert manager.get("/requests/history").status_code == 200
+
+
+def test_submitting_a_request_returns_to_the_main_request_page(manager):
+    movie_id = stocked_movie(manager)
+    response = manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"},
+                            headers={"referer": f"http://testserver/movies/{movie_id}"})
+    assert response.status_code == 303 and response.headers["location"] == "/requests"
+    page = manager.get("/requests").text
+    assert "Add a new title" in page and 'href="/movies/add"' in page

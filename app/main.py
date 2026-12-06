@@ -833,7 +833,7 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
         return go(destination)
     flash(request, f"Requested the {poster_requests.LABELS[kind].lower()} poster ({design['name'] if design else 'any design'}) "
                    f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}."))
-    return go(destination)
+    return go("/requests")                 # a submitted request returns to the main Request a Poster page
 
 
 @app.post("/requests/{request_id}/design")
