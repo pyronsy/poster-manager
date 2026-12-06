@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Poster layout {{ label }}</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; color: #000; background: #fff; margin: 0 auto; max-width: 42rem; padding: 1rem; }
+  h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.1rem; margin: 1.25rem 0 .4rem; break-after: avoid; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #999; }
+  th { width: 40%; font-weight: 600; }
+  tr { break-inside: avoid; }
+  .empty { color: #555; }
+  .bar { display: flex; gap: .75rem; margin: 0 0 1rem; }
+  button, a.back { font: inherit; padding: .4rem .9rem; border: 1px solid #333; border-radius: .3rem; background: #f3f3f3; color: #000; text-decoration: none; cursor: pointer; }
+  @media print { .bar { display: none; } body { padding: 0; max-width: none; } th, td { border-bottom-color: #000; } }
+</style>
+</head>
+<body>
+<div class="bar"><button type="button" onclick="window.print()">Print</button><a class="back" href="{{ back }}">Back to layout</a></div>
+<h1>Poster layout</h1>
+<p>{{ label }}</p>
+{% if not has_layout %}
+<p class="empty">There is no layout for this week yet.</p>
+{% else %}
+{% for a in areas %}
+<h2>{{ a.name }} cases</h2>
+{% if not a.cases %}<p class="empty">No cases in this area.</p>{% else %}
+<table>
+  <thead><tr><th scope="col">Case</th><th scope="col">Movie</th></tr></thead>
+  <tbody>
+  {% for c in a.cases %}
+  <tr><th scope="row">Case {{ c.position }}{% if c.nickname %}, {{ c.nickname }}{% endif %}</th><td>{% if c.title %}{{ c.title }}{% else %}<span class="empty">Empty</span>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endfor %}
+{% endif %}
+</body>
+</html>

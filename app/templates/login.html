@@ -4,10 +4,11 @@
 <section class="narrow">
   <h1>Sign in</h1>
   <form method="post" action="/login" class="stack">
-    <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" autofocus required></label>
+    <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" required></label>
     <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
     <button class="primary">Sign in</button>
   </form>
-  <p class="muted">No login yet? Ask a manager to create one for you.</p>
+  {% if signup_open() %}<p>No login yet? <a href="/signup">Create a crew account</a>.</p>
+  {% else %}<p class="muted">No login yet? Ask an admin to create one for you.</p>{% endif %}
 </section>
 {% endblock %}

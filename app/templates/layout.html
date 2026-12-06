@@ -76,6 +76,7 @@
 
 {% if user.is_manager %}
 <div class="buttons layout-actions">
+  <a class="button" href="/layout/print?week={{ start }}" target="_blank" rel="noopener">Print-friendly list</a>
   {% if layout.locked %}
   <form method="post" action="/layout/{{ layout.id }}/unlock"><button>Unlock this week</button></form>
   {% else %}

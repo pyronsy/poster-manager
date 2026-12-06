@@ -3,7 +3,7 @@
 {% block content %}
 {% macro card(m) %}
 <a class="movie status-{{ m.status }}" href="/movies/{{ m.id }}">
-  {% if m.poster_path %}<img src="https://image.tmdb.org/t/p/w154{{ m.poster_path }}" alt="" loading="lazy">{% else %}<div class="noposter" aria-hidden="true"></div>{% endif %}
+  {% if m.thumb %}<img src="{{ m.thumb }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<div class="noposter" aria-hidden="true"></div>{% endif %}
   <div class="info">
     <h3>{{ m.title }}</h3>
     <span class="pill">{{ m.status_label }}</span>

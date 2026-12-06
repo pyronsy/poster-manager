@@ -33,5 +33,5 @@ def client():
 @pytest.fixture()
 def manager(client):
     """A client already signed in as the first manager."""
-    client.post("/setup", data={"username": "boss", "display_name": "Boss", "password": "longenough1"})
+    client.post("/setup", data={"username": "boss", "display_name": "Boss", "email": "boss@example.com", "password": "longenough1"})
     return client

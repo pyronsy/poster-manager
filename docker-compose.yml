@@ -9,6 +9,7 @@ services:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TZ: ${TZ:-America/New_York}
       SECRET_KEY: ${SECRET_KEY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
     volumes:
       - ./config:/config      # settings (config.json) and the login key
       - ./data:/data          # database and saved pictures. Both folders appear next to this file; copy them to back up

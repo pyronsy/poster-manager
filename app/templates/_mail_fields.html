@@ -1,0 +1,11 @@
+<label>Web address of this site <input name="public_url" value="{{ mail.public_url or '' }}" placeholder="https://posters.example.com" inputmode="url" autocapitalize="none"></label>
+<span class="muted">Reset links in the emails start with this address, so use the one your crew types in their browser.</span>
+<label>Mail server (SMTP) <input name="smtp_host" value="{{ mail.smtp_host or '' }}" placeholder="smtp.example.com" autocapitalize="none" spellcheck="false"></label>
+<label>Port <input name="smtp_port" value="{{ mail.smtp_port or 587 }}" inputmode="numeric"></label>
+<label>Connection
+  <select name="smtp_security">{% for value, label in mail_security %}<option value="{{ value }}"{% if (mail.smtp_security or 'starttls') == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+</label>
+<label>Mail server username <input name="smtp_user" value="{{ mail.smtp_user or '' }}" autocomplete="off" autocapitalize="none"></label>
+<label>Mail server password <input type="password" name="smtp_password" autocomplete="new-password" placeholder="{{ 'Leave blank to keep the saved password' if mail_saved else '' }}"></label>
+<label>Send emails from <input name="smtp_from" value="{{ mail.smtp_from or '' }}" placeholder="posters@yourtheater.com" inputmode="email" autocapitalize="none"></label>
+<label class="check"><input type="checkbox" name="skip_test" value="1"> Save even if the test email fails</label>

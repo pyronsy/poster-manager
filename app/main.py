@@ -1,4 +1,5 @@
 """Poster Manager. Every page of the app is a function in this file."""
+import hashlib
 import os
 import re
 import secrets
@@ -6,6 +7,7 @@ import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -13,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, config, images, layouts, poster_requests, storage, tmdb
+from . import cases, config, images, layouts, mailer, poster_requests, storage, tmdb
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -26,6 +28,7 @@ KINDS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
 async def lifespan(app: FastAPI):
     print(storage.describe(), flush=True)        # shows up in `docker compose logs`
     init_db()
+    purge_unverified()
     try:
         config.ensure_file()
     except config.ConfigError as err:
@@ -35,7 +38,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Poster Manager", lifespan=lifespan)
-app.add_middleware(SessionMiddleware, secret_key=config.load_secret(), same_site="lax", max_age=60 * 60 * 24 * 30)
+app.add_middleware(SessionMiddleware, secret_key=config.load_secret(), same_site="lax", max_age=60 * 60 * 24 * 30,
+                   https_only=os.environ.get("COOKIE_SECURE", "").strip().lower() in ("1", "true", "yes"))
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
 
@@ -51,6 +55,8 @@ def image_src(variant, movie=None) -> str:
 
 
 templates.env.globals["image_src"] = image_src
+templates.env.globals["mail_security"] = mailer.SECURITY
+templates.env.globals["signup_open"] = lambda: bool(config.get("allow_signup"))
 
 
 # ---------- small helpers ----------
@@ -75,6 +81,11 @@ def render(request: Request, name: str, user=None, status_code: int = 200, **con
 def has_users() -> bool:
     with db() as conn:
         return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] > 0
+
+
+def needs_setup() -> bool:
+    """A brand-new install: nobody has an account yet."""
+    return not has_users()
 
 
 def clean_date(value: str):
@@ -103,7 +114,7 @@ def require_user(request: Request):
     user_id = request.session.get("uid")
     if user_id:
         with db() as conn:
-            user = conn.execute("SELECT * FROM users WHERE id = ? AND active = 1", (user_id,)).fetchone()
+            user = conn.execute("SELECT * FROM users WHERE id = ? AND active = 1 AND verified = 1", (user_id,)).fetchone()
         if user:
             if user["must_change_password"] and request.url.path != "/password":
                 raise HTTPException(status_code=303, headers={"Location": "/password"})
@@ -148,6 +159,89 @@ def variant_movie_id(conn, variant_id: int) -> int:
     return row["movie_id"]
 
 
+# ---------- email settings, shared by sign-up, first-time setup and Settings ----------
+
+def mail_fields(public_url: str = Form(""), smtp_host: str = Form(""), smtp_port: str = Form("587"),
+                smtp_security: str = Form("starttls"), smtp_user: str = Form(""), smtp_password: str = Form(""),
+                smtp_from: str = Form("")) -> dict:
+    return {"public_url": public_url, "smtp_host": smtp_host, "smtp_port": smtp_port, "smtp_security": smtp_security,
+            "smtp_user": smtp_user, "smtp_password": smtp_password, "smtp_from": smtp_from}
+
+
+def check_mail(mail: dict, email: str, skip_test: bool, keep_password: str = ""):
+    """Validate the mail-server fields and send a test email to `email`. Returns (settings, problem)."""
+    settings, problem = mailer.clean(mail, keep_password)
+    if problem or not settings["smtp_host"] or skip_test:
+        return settings, problem
+    try:
+        mailer.send(settings, email, "Poster Manager test email",
+                    "This is a test. If you can read it, Poster Manager can send password-reset emails.")
+    except mailer.MailError as err:
+        return settings, f"{err} Fix the email server details, or tick \u201cSave even if the test email fails\u201d."
+    return settings, None
+
+
+def reset_token(row) -> str:
+    """Make a one-hour reset link for this user, replacing any earlier one. Kept as a hash, so the database can't be used to reset anyone."""
+    token = secrets.token_urlsafe(32)
+    with db() as conn:
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (row["id"],))
+        conn.execute("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+1 hour'))",
+                     (hashlib.sha256(token.encode()).hexdigest(), row["id"]))
+    return token
+
+
+MAX_FAILED = 3
+UNVERIFIED_DAYS = 7        # a self-made account nobody verifies in this long is deleted
+UNVERIFIED_LIMIT = 25      # most waiting self-made accounts at once; after that only a manager or admin can add people
+PENDING = f"Your account is waiting for a manager or admin to verify it. Unverified accounts are deleted after {UNVERIFIED_DAYS} days."
+
+
+def purge_unverified() -> int:
+    """Delete self-made accounts that waited too long. Returns how many went."""
+    with db() as conn:
+        return conn.execute("DELETE FROM users WHERE verified = 0 AND created_at <= datetime('now', ?)",
+                            (f"-{UNVERIFIED_DAYS} days",)).rowcount
+
+
+def unverified_count() -> int:
+    purge_unverified()
+    with db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM users WHERE verified = 0").fetchone()[0]
+LOCKED_CREW = ("This account is locked after 3 wrong passwords. Ask an admin to unlock it and reset your password.")
+LOCKED_NO_MAIL = ("This admin account is locked after 3 wrong passwords, and no email can be sent for it. "
+                  "Ask whoever runs this server to unlock it (see the README, \u201cLocked out\u201d).")
+
+
+def locked_notice(row) -> str:
+    """The message for a locked account. For an admin it also emails a reset link (at most one every 5 minutes)."""
+    if row["role"] != "admin":
+        return LOCKED_CREW
+    settings = mailer.current()
+    if not row["email"] or not mailer.configured(settings):
+        return LOCKED_NO_MAIL
+    masked = row["email"][0] + "***@" + row["email"].split("@", 1)[1]
+    with db() as conn:
+        recent = conn.execute("SELECT 1 FROM password_resets WHERE user_id = ? AND created_at > datetime('now', '-5 minutes')",
+                              (row["id"],)).fetchone()
+    if recent:
+        return f"This admin account is locked. A reset link was emailed to {masked} a moment ago. Check your inbox."
+    token = reset_token(row)
+    link = f"{settings['public_url']}/reset?{urlencode({'token': token})}"
+    try:
+        mailer.send(settings, row["email"], "Reset your Poster Manager password",
+                    f"Your Poster Manager account ({row['username']}) was locked after 3 wrong passwords.\n\n"
+                    f"Choose a new password here. The link works once and expires in 1 hour:\n{link}\n\n"
+                    "If this wasn't you, you can ignore this email: nobody can sign in to the account until the password is reset.")
+    except mailer.MailError:
+        with db() as conn:
+            conn.execute("DELETE FROM password_resets WHERE user_id = ?", (row["id"],))
+        return "This admin account is locked, and the reset email couldn't be sent. Ask whoever runs this server to check the email settings."
+    with db() as conn:
+        log(conn, {"id": row["id"], "username": row["username"]}, "reset_link_sent", "Locked account: reset link emailed")
+    return f"This admin account is locked after 3 wrong passwords. A reset link was emailed to {masked}. It works once for an hour."
+
+
 # ---------- first-time setup, sign in, sign out ----------
 
 @app.get("/health")
@@ -159,52 +253,197 @@ def health():
 
 @app.get("/setup")
 def setup_form(request: Request):
-    if has_users():
+    if not needs_setup():
         return go("/login")
     return render(request, "setup.html")
 
 
 @app.post("/setup")
 def setup_submit(request: Request, username: str = Form(...), display_name: str = Form(""),
-                 password: str = Form(...)):
-    if has_users():
+                 password: str = Form(...), email: str = Form(""), skip_test: str = Form(""),
+                 mail: dict = Depends(mail_fields)):
+    if not needs_setup():
         return go("/login")
-    username = username.strip()
+    username, email = username.strip(), email.strip()
     problem = password_problem(password)
+    settings = None
     if not username:
         problem = "Choose a username."
+    elif not mailer.valid_email(email):
+        problem = "Enter your email address. Password-reset links for admins are sent there."
+    elif not problem:
+        settings, problem = check_mail(mail, email, bool(skip_test))
     if problem:
         return render(request, "setup.html", status_code=400, error=problem, username=username,
-                      display_name=display_name)
+                      display_name=display_name, email=email, mail=mail)
     with db() as conn:
         cur = conn.execute(
-            "INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'admin', ?)",
-            (username, display_name.strip() or username, hash_password(password)),
+            "INSERT INTO users (username, display_name, role, password_hash, email) VALUES (?, ?, 'admin', ?, ?)",
+            (username, display_name.strip() or username, hash_password(password), email),
         )
         new_user = {"id": cur.lastrowid, "username": username}
         log(conn, new_user, "setup", "First admin account created")
+    if settings and settings["smtp_host"]:
+        config.ensure_file()
+        config.save(**settings)
     request.session.clear()
     request.session["uid"] = new_user["id"]
     return go("/setup/tmdb")
 
 
+SAME_ANSWER = "Wrong username or password."
+
+
 @app.get("/login")
 def login_form(request: Request):
-    if not has_users():
+    if needs_setup():
         return go("/setup")
     return render(request, "login.html")
 
 
 @app.post("/login")
 def login_submit(request: Request, username: str = Form(...), password: str = Form(...)):
+    row, error, locked_row = None, SAME_ANSWER, None
+    purge_unverified()
     with db() as conn:
-        row = conn.execute("SELECT * FROM users WHERE username = ? AND active = 1", (username.strip(),)).fetchone()
-    if row is None or not verify_password(password, row["password_hash"]):
-        return render(request, "login.html", status_code=401, error="Wrong username or password.",
-                      username=username)
+        found = conn.execute("SELECT * FROM users WHERE username = ? AND active = 1", (username.strip(),)).fetchone()
+        if found is not None and found["locked"]:
+            locked_row = found                                   # no password is checked until it is reset
+        elif found is not None and verify_password(password, found["password_hash"]):
+            row = found
+            if found["failed_logins"]:
+                conn.execute("UPDATE users SET failed_logins = 0 WHERE id = ?", (found["id"],))
+            if not found["verified"]:
+                row, error = None, PENDING             # right password, but a manager or admin hasn't approved the account yet
+        elif found is not None:
+            conn.execute("UPDATE users SET failed_logins = failed_logins + 1, "
+                         "locked = CASE WHEN failed_logins + 1 >= ? THEN 1 ELSE 0 END WHERE id = ?", (MAX_FAILED, found["id"]))
+            after = conn.execute("SELECT * FROM users WHERE id = ?", (found["id"],)).fetchone()
+            if after["locked"]:
+                locked_row = after
+                log(conn, {"id": after["id"], "username": after["username"]}, "locked", f"{MAX_FAILED} wrong passwords")
+    if locked_row is not None:
+        error = locked_notice(locked_row)
+    if row is None:
+        return render(request, "login.html", status_code=401, error=error, username=username)
     request.session.clear()
     request.session["uid"] = row["id"]
     return go("/")
+
+
+def reset_lookup(token: str):
+    """The user a reset token belongs to or None when it is wrong, used or expired."""
+    with db() as conn:
+        return conn.execute(
+            "SELECT u.* FROM password_resets r JOIN users u ON u.id = r.user_id "
+            "WHERE r.token_hash = ? AND r.expires_at > datetime('now') AND u.active = 1",
+            (hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+
+
+BAD_LINK = "This reset link isn't valid any more. Links work once and expire after an hour. Try signing in again to get a new one."
+
+
+@app.get("/reset")
+def reset_form(request: Request, token: str = ""):
+    row = reset_lookup(token)
+    if row is None:
+        response = render(request, "login.html", status_code=400, error=BAD_LINK)
+    else:
+        response = render(request, "reset.html", token=token, username=row["username"])
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post("/reset")
+def reset_submit(request: Request, token: str = Form(""), new: str = Form(...), confirm: str = Form(...)):
+    row = reset_lookup(token)
+    if row is None:
+        return render(request, "login.html", status_code=400, error=BAD_LINK)
+    problem = "The two passwords don't match." if new != confirm else password_problem(new)
+    if problem:
+        return render(request, "reset.html", status_code=400, error=problem, token=token, username=row["username"])
+    with db() as conn:
+        conn.execute("UPDATE users SET password_hash = ?, must_change_password = 0, locked = 0, failed_logins = 0 WHERE id = ?",
+                     (hash_password(new), row["id"]))
+        conn.execute("DELETE FROM password_resets WHERE user_id = ?", (row["id"],))
+        log(conn, {"id": row["id"], "username": row["username"]}, "reset_password_by_email", "Password reset with the emailed link")
+    flash(request, "Your password is changed. Sign in with it now.")
+    return go("/login")
+
+
+@app.get("/signup")
+def signup_form(request: Request):
+    if not signup_open():
+        return go("/login")
+    return render(request, "signup.html", full=unverified_count() >= UNVERIFIED_LIMIT)
+
+
+@app.post("/signup")
+def signup_submit(request: Request, username: str = Form(""), display_name: str = Form(""), password: str = Form(""),
+                  confirm: str = Form("")):
+    """Anyone can make their own crew account. Managers and admins are still made by an admin."""
+    if not signup_open():
+        return go("/login")
+    username = username.strip()
+    if unverified_count() >= UNVERIFIED_LIMIT:
+        return render(request, "signup.html", status_code=403, full=True)
+    if not re.fullmatch(r"[A-Za-z0-9._-]{2,32}", username):
+        problem = "Usernames are 2 to 32 letters, numbers, dots, dashes or underscores."
+    elif password != confirm:
+        problem = "The two passwords don't match."
+    else:
+        problem = password_problem(password)
+    if not problem:
+        try:
+            with db() as conn:
+                cur = conn.execute("INSERT INTO users (username, display_name, role, password_hash, verified) VALUES (?, ?, 'crew', ?, 0)",
+                                   (username, display_name.strip()[:60] or username, hash_password(password)))
+                log(conn, {"id": cur.lastrowid, "username": username}, "signup", "Created their own crew account")
+        except sqlite3.IntegrityError:
+            problem = f"The username {username} is already taken."
+    if problem:
+        return render(request, "signup.html", status_code=400, error=problem, username=username, display_name=display_name)
+    flash(request, f"Account created. A manager or admin has to verify it before you can sign in; it is deleted after {UNVERIFIED_DAYS} days if nobody does.")
+    return go("/login")
+
+
+@app.post("/users/{user_id}/verify")
+def verify_user(request: Request, user_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        target = conn.execute("SELECT username, verified FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None:
+            raise HTTPException(status_code=404, detail="User not found.")
+        if not target["verified"]:
+            conn.execute("UPDATE users SET verified = 1 WHERE id = ?", (user_id,))
+            log(conn, user, "verify_user", target["username"])
+    flash(request, f"{target['username']} is verified and can sign in.")
+    return go("/users")
+
+
+@app.post("/users/{user_id}/reject")
+def reject_user(request: Request, user_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        target = conn.execute("SELECT username, verified FROM users WHERE id = ?", (user_id,)).fetchone()
+        if target is None or target["verified"]:
+            raise HTTPException(status_code=404, detail="No waiting account with that id.")
+        conn.execute("DELETE FROM users WHERE id = ? AND verified = 0", (user_id,))
+        log(conn, user, "reject_user", target["username"])
+    flash(request, f"Removed the waiting account {target['username']}.")
+    return go("/users")
+
+
+@app.post("/settings/signup")
+def settings_signup(request: Request, allow: str = Form(""), user=Depends(require_admin)):
+    try:
+        config.save(allow_signup=bool(allow))
+    except config.ConfigError as err:
+        flash(request, str(err), "error")
+        return go("/settings#signup")
+    with db() as conn:
+        log(conn, user, "signup_setting", "open" if allow else "closed")
+    flash(request, "Anyone can now create a crew account." if allow else "Self sign-up is turned off.")
+    return go("/settings#signup")
 
 
 @app.post("/logout")
@@ -236,6 +475,24 @@ def _profile_page(request, user, status_code=200, error=None):
 @app.get("/profile")
 def profile(request: Request, user=Depends(require_user)):
     return _profile_page(request, user)
+
+
+@app.post("/profile/email")
+def profile_email(request: Request, email: str = Form(""), current: str = Form(""), user=Depends(require_user)):
+    email = email.strip()
+    if not verify_password(current, user["password_hash"]):
+        problem = "The current password isn't right."
+    elif not mailer.valid_email(email):
+        problem = "Enter a valid email address."
+    else:
+        problem = None
+    if problem:
+        return _profile_page(request, user, status_code=400, error=problem)
+    with db() as conn:
+        conn.execute("UPDATE users SET email = ? WHERE id = ?", (email, user["id"]))
+        log(conn, user, "change_email", email)
+    flash(request, "Email address saved.")
+    return go("/profile")
 
 
 @app.post("/profile/password")
@@ -287,9 +544,15 @@ def inventory(request: Request, user=Depends(require_user)):
             """SELECT m.*, COALESCE(SUM(v.copies), 0) AS total
                FROM movies m LEFT JOIN poster_variants v ON v.movie_id = m.id GROUP BY m.id"""
         ).fetchall()
+        shown = {}                      # the picture for each movie: its first design that is in stock (one-sheets first)
+        for v in conn.execute("""SELECT movie_id, image_file, image_url FROM poster_variants WHERE copies > 0
+                                 ORDER BY CASE kind WHEN 'one_sheet' THEN 0 ELSE 1 END, id"""):
+            shown.setdefault(v["movie_id"], dict(v))
     movies = []
     for row in rows:
         movie = dict(row)
+        design = shown.get(movie["id"])
+        movie["thumb"] = image_src(design, movie) if design else ""        # nothing in stock, no picture
         movie["status"] = run_status(movie["release_date"], movie["pull_date"])
         movie["status_label"] = LABELS[movie["status"]]
         movies.append(movie)
@@ -578,7 +841,7 @@ def settings_context() -> dict:
     tuning = [{"key": key, "label": label, "help": help_text, "lowest": lowest, "highest": highest,
                "step": step, "value": config.get(key)}
               for key, label, help_text, lowest, highest, step in config.TUNING]
-    return {"tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
+    return {"mail": mailer.current(), "mail_saved": bool(config.get("smtp_password")), "tmdb_source": tmdb.key_source(), "tmdb_hint": tmdb.key_hint(), "areas": areas,
             "tuning": tuning, "config_problem": config.problem(), "storage": storage.status(),
             "star_choices": cases.STAR_CHOICES}
 
@@ -597,6 +860,31 @@ def settings_tmdb_save(request: Request, api_key: str = Form(""), skip_test: str
                       **settings_context())
     flash(request, "TMDB key saved.")
     return go("/settings")
+
+
+@app.post("/settings/email")
+def settings_email_save(request: Request, skip_test: str = Form(""), mail: dict = Depends(mail_fields),
+                        user=Depends(require_admin)):
+    settings, problem = mailer.clean(mail, config.get("smtp_password"))
+    if not problem and settings["smtp_host"]:
+        if not user["email"]:
+            problem = "Add your own email address on your profile first. The test email is sent there."
+        else:
+            settings, problem = check_mail(mail, user["email"], bool(skip_test), config.get("smtp_password"))
+    if problem:
+        ctx = settings_context()
+        ctx["mail"] = {**settings, "smtp_password": ""}
+        return render(request, "settings.html", user, status_code=400, error=problem, **ctx)
+    try:
+        config.save(**settings)
+    except config.ConfigError as err:
+        flash(request, str(err), "error")
+        return go("/settings#email")
+    with db() as conn:
+        log(conn, user, "update_email_server", settings["smtp_host"] or "removed")
+    flash(request, "Email server saved. A test email was sent to you." if settings["smtp_host"] and not skip_test
+          else "Email server saved." if settings["smtp_host"] else "Email server removed.")
+    return go("/settings#email")
 
 
 @app.post("/settings/tmdb/remove")
@@ -705,6 +993,22 @@ def layout_page(request: Request, week: str = "", user=Depends(require_manager))
     return render(request, "layout.html", user, start=start.isoformat(), label=layouts.week_label(start),
                   prev_week=(start - timedelta(days=7)).isoformat(), next_week=(start + timedelta(days=7)).isoformat(),
                   configured=configured, layout=dict(layout) if layout else None, **view)
+
+
+@app.get("/layout/print")
+def layout_print(request: Request, week: str = "", user=Depends(require_manager)):
+    """A plain list for printing: each case and the title of the movie in it. Nothing else."""
+    start = layouts.monday_of(week)
+    view = {}
+    with db() as conn:
+        layout = layouts.find(conn, start)
+        if layout and cases.is_configured(conn):
+            view = layouts.build_view(conn, layout, max(date.today(), start))
+    areas = [{"name": a["name"], "cases": [{"position": c["position"], "nickname": c["nickname"],
+                                            "title": c["variant"]["title"] if c["variant"] else ""} for c in a["cases"]]}
+             for a in view.get("areas", [])]
+    return render(request, "layout_print.html", user, label=layouts.week_label(start), areas=areas,
+                  back=layout_url(start), has_layout=bool(view))
 
 
 @app.post("/layout/suggest")
@@ -1015,15 +1319,19 @@ def undo_request(request: Request, request_id: int, user=Depends(require_manager
 
 @app.get("/users")
 def users_page(request: Request, user=Depends(require_manager)):
+    purge_unverified()
     with db() as conn:
-        people = [dict(r) for r in conn.execute("SELECT * FROM users ORDER BY active DESC, display_name")]
-    return render(request, "users.html", user, people=people)
+        people = [dict(r) for r in conn.execute(
+            "SELECT *, MAX(0, CAST(julianday(created_at, ?) - julianday('now') + 0.999 AS INTEGER)) AS days_left "
+            "FROM users ORDER BY verified, active DESC, display_name", (f"+{UNVERIFIED_DAYS} days",))]
+    return render(request, "users.html", user, people=people, limit=UNVERIFIED_LIMIT,
+                  waiting=sum(1 for p in people if not p["verified"]))
 
 
 @app.post("/users")
 def create_user(request: Request, username: str = Form(...), display_name: str = Form(""),
-                role: str = Form("crew"), user=Depends(require_manager)):
-    username = username.strip()
+                role: str = Form("crew"), email: str = Form(""), user=Depends(require_manager)):
+    username, email = username.strip(), email.strip()
     if not re.fullmatch(r"[A-Za-z0-9._-]{2,32}", username):
         flash(request, "Usernames are 2 to 32 letters, numbers, dots, dashes or underscores.", "error")
         return go("/users")
@@ -1031,13 +1339,16 @@ def create_user(request: Request, username: str = Form(...), display_name: str =
     if role != "crew" and not user["is_admin"]:
         flash(request, "Only an admin can create managers or admins.", "error")
         return go("/users")
+    if role == "admin" and not mailer.valid_email(email):
+        flash(request, "Admins need an email address: reset links are sent there if the account is locked.", "error")
+        return go("/users")
     temp = new_temp_password()
     try:
         with db() as conn:
             conn.execute(
-                "INSERT INTO users (username, display_name, role, password_hash, must_change_password) "
-                "VALUES (?, ?, ?, ?, 1)",
-                (username, display_name.strip() or username, role, hash_password(temp)),
+                "INSERT INTO users (username, display_name, role, password_hash, must_change_password, email) "
+                "VALUES (?, ?, ?, ?, 1, ?)",
+                (username, display_name.strip() or username, role, hash_password(temp), email if mailer.valid_email(email) else None),
             )
             log(conn, user, "create_user", f"{username} ({role})")
     except sqlite3.IntegrityError:
@@ -1054,15 +1365,20 @@ def reset_password(request: Request, user_id: int, user=Depends(require_manager)
         return go("/users")
     temp = new_temp_password()
     with db() as conn:
-        target = conn.execute("SELECT username, role FROM users WHERE id = ?", (user_id,)).fetchone()
+        target = conn.execute("SELECT username, role, locked FROM users WHERE id = ?", (user_id,)).fetchone()
         if target is None:
             raise HTTPException(status_code=404, detail="User not found.")
         if target["role"] != "crew" and not user["is_admin"]:
             raise HTTPException(status_code=403, detail="Only an admin can change a manager or admin account.")
-        conn.execute("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?",
+        if target["locked"] and not user["is_admin"]:
+            raise HTTPException(status_code=403, detail="Only an admin can unlock an account.")
+        if target["locked"] and target["role"] == "admin":
+            flash(request, f"{target['username']} is an admin. A locked admin gets a reset link by email and unlocks the account that way.", "error")
+            return go("/users")
+        conn.execute("UPDATE users SET password_hash = ?, must_change_password = 1, locked = 0, failed_logins = 0 WHERE id = ?",
                      (hash_password(temp), user_id))
-        log(conn, user, "reset_password", target["username"])
-    flash(request, f"New temporary password for {target['username']}: {temp}")
+        log(conn, user, "unlock_and_reset" if target["locked"] else "reset_password", target["username"])
+    flash(request, f"{'Unlocked. ' if target['locked'] else ''}New temporary password for {target['username']}: {temp}")
     return go("/users")
 
 
@@ -1109,7 +1425,7 @@ def delete_user(request: Request, user_id: int, user=Depends(require_admin)):
 
 
 @app.post("/users/{user_id}/role")
-def change_role(request: Request, user_id: int, role: str = Form(...), user=Depends(require_admin)):
+def change_role(request: Request, user_id: int, role: str = Form(...), email: str = Form(""), user=Depends(require_admin)):
     if user_id == user["id"]:
         flash(request, "You can't change your own role.", "error")
         return go("/users")
@@ -1117,9 +1433,14 @@ def change_role(request: Request, user_id: int, role: str = Form(...), user=Depe
         flash(request, "Choose admin, manager or crew.", "error")
         return go("/users")
     with db() as conn:
-        target = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+        target = conn.execute("SELECT username, email FROM users WHERE id = ?", (user_id,)).fetchone()
         if target is None:
             raise HTTPException(status_code=404, detail="User not found.")
+        if role == "admin" and not target["email"]:
+            if not mailer.valid_email(email.strip()):
+                flash(request, f"Admins need an email address. Type {target['username']}'s email next to the role first.", "error")
+                return go("/users")
+            conn.execute("UPDATE users SET email = ? WHERE id = ?", (email.strip(), user_id))
         conn.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
         log(conn, user, "change_role", f"{target['username']}: {role}")
     flash(request, f"{target['username']} is now {role}.")

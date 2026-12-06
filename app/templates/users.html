@@ -2,16 +2,19 @@
 {% block title %}Crew{% endblock %}
 {% block content %}
 <h1>Crew</h1>
+{% if waiting %}<p class="notice" role="status"><strong>{{ waiting }} account{{ '' if waiting == 1 else 's' }} waiting to be verified.</strong> They can't sign in until you verify them, and are deleted after 7 days. At {{ limit }} waiting, new people can't sign themselves up.</p>{% endif %}
 <table>
   <thead><tr><th>Name</th><th>Username</th><th>Role</th><th></th></tr></thead>
   <tbody>
   {% for p in people %}
   <tr id="user-{{ p.id }}" class="{% if not p.active %}inactive{% endif %}">
-    <td data-label="Name">{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}</td>
+    <td data-label="Name">{{ p.display_name }}{% if not p.active %} <span class="pill off">Inactive</span>{% endif %}{% if not p.verified %} <span class="pill off">Unverified</span>{% endif %}{% if p.locked %} <span class="pill off">Locked</span>{% endif %}</td>
     <td data-label="Username">{{ p.username }}</td>
     <td data-label="Role">
-      {% if user.is_admin and p.id != user.id %}
+      {% if not p.verified %}Crew
+      {% elif user.is_admin and p.id != user.id %}
       <form method="post" action="/users/{{ p.id }}/role" class="inline">
+        {% if not p.email %}<input type="email" name="email" placeholder="Email (needed for admin)" aria-label="Email for {{ p.display_name }}">{% endif %}
         <select name="role" aria-label="Role for {{ p.display_name }}">
           {% for value, label in (('crew', 'Crew'), ('manager', 'Manager'), ('admin', 'Admin')) %}<option value="{{ value }}"{% if p.role == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
         </select>
@@ -20,8 +23,12 @@
       {% else %}{{ p.role|capitalize }}{% endif %}
     </td>
     <td data-label="" class="actions">
-      {% if p.id != user.id and (user.is_admin or p.role == 'crew') %}
-      <form method="post" action="/users/{{ p.id }}/reset"><button>Reset password</button></form>
+      {% if not p.verified %}
+      <form method="post" action="/users/{{ p.id }}/verify"><button class="primary">Verify</button></form>
+      <form method="post" action="/users/{{ p.id }}/reject"><button>Reject</button></form>
+      <span class="muted">Deleted in {{ p.days_left }} day{{ '' if p.days_left == 1 else 's' }}</span>
+      {% elif p.id != user.id and (user.is_admin or p.role == 'crew') %}
+      <form method="post" action="/users/{{ p.id }}/reset">{% if p.locked and p.role == 'admin' %}<span class="muted">Locked: reset link sent by email</span>{% elif p.locked and not user.is_admin %}<span class="muted">Locked: an admin must unlock</span>{% else %}<button>{{ 'Unlock and reset password' if p.locked else 'Reset password' }}</button>{% endif %}</form>
       <form method="post" action="/users/{{ p.id }}/active"><button>{{ 'Deactivate' if p.active else 'Reactivate' }}</button></form>
       {% elif p.id == user.id %}<span class="muted">You</span>{% else %}<span class="muted">Admin only</span>{% endif %}
       {% if user.is_admin and not p.active and p.id != user.id %}
@@ -46,6 +53,7 @@
 <form method="post" action="/users" class="fields">
   <label>Username <input name="username" required></label>
   <label>Name <input name="display_name"></label>
+  <label>Email <input type="email" name="email" placeholder="Required for admins"></label>
   <label>Role <select name="role"><option value="crew">Crew</option>{% if user.is_admin %}<option value="manager">Manager</option><option value="admin">Admin</option>{% endif %}</select></label>
   <button class="primary">Create login</button>
 </form>

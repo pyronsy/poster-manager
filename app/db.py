@@ -82,6 +82,9 @@ def init_db() -> None:
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
         if "priority" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN priority INTEGER NOT NULL DEFAULT 5")
+        for column, ddl in (("email", "TEXT"), ("failed_logins", "INTEGER NOT NULL DEFAULT 0"), ("locked", "INTEGER NOT NULL DEFAULT 0"), ("verified", "INTEGER NOT NULL DEFAULT 1")):
+            if column not in user_columns:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {column} {ddl}")
         for column in ("image_url", "image_file"):
             if column not in columns:
                 conn.execute(f"ALTER TABLE poster_variants ADD COLUMN {column} TEXT")

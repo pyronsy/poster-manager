@@ -138,8 +138,7 @@ def sweep() -> int:
         if not folder.is_dir():
             return 0
         with db() as conn:
-            in_use = {row["image_file"] for row in
-                      conn.execute("SELECT image_file FROM poster_variants WHERE image_file IS NOT NULL")}
+            in_use = {r[0] for r in conn.execute("SELECT image_file FROM poster_variants WHERE image_file IS NOT NULL")}
         removed = 0
         for path in folder.iterdir():
             ours = NAME_RE.match(path.name) or path.name.endswith(".tmp")   # never touch anything else

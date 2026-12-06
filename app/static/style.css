@@ -249,3 +249,5 @@ details.inline-details summary { cursor: pointer; color: var(--accent); min-heig
 @media (min-width: 48.01rem) {
   .menu-toggle, .menu-button { display: none; }
 }
+
+.brand .muted { font-weight: 400; margin-left: 0.4rem; }

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Choose a new password{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1>Choose a new password</h1>
+  <p class="muted">For the account <strong>{{ username }}</strong>. This unlocks it.</p>
+  <form method="post" action="/reset" class="stack">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label>New password <input type="password" name="new" autocomplete="new-password" minlength="8" required></label>
+    <label>Type it again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+    <button class="primary">Save password</button>
+  </form>
+</section>
+{% endblock %}

@@ -20,6 +20,7 @@
   <li>Settings file (<code>config.json</code>): {{ 'created' if storage.config_exists else 'not created yet' }}. Database: {{ '%.0f' % (storage.database_bytes / 1024) }} KB. Saved pictures: {{ storage.pictures }}.</li>
 </ul>
 
+
 <h2>Movie search (TMDB)</h2>
 {% if tmdb_source == 'saved' %}
 <p>A key is saved: <strong>{{ tmdb_hint }}</strong></p>
@@ -44,6 +45,23 @@
   <button class="danger">Remove saved key</button>
 </form>
 {% endif %}
+
+<h2 id="signup">Self sign-up</h2>
+<p class="muted">When on, the sign-in page has a link where anyone who can reach this site creates their own crew account. Turn it off if the site is on the internet and you only want accounts you create.</p>
+<form method="post" action="/settings/signup" class="stack">
+  <label class="check"><input type="checkbox" name="allow" value="1"{% if signup_open() %} checked{% endif %}> Let people create their own crew account</label>
+  <button>Save</button>
+</form>
+
+<h2 id="email">Email for password resets</h2>
+<p class="muted">If an admin is locked out after 3 wrong passwords, a one-hour reset link is emailed to them through this mail server.
+Use any email account you can send from. The password is saved in <code>config.json</code>, so keep that file private.
+{% if mail.smtp_host %}<strong>Set up: {{ mail.smtp_host }}.</strong>{% else %}<strong>Not set up: locked admins can't get a reset link.</strong>{% endif %}</p>
+<form method="post" action="/settings/email" class="stack">
+  {% include "_mail_fields.html" %}
+  <button class="primary">Save and send me a test email</button>
+</form>
+{% if mail.smtp_host %}<form method="post" action="/settings/email"><input type="hidden" name="smtp_host" value=""><button>Remove email server</button></form>{% endif %}
 
 <h2 id="cases">Poster cases</h2>
 <p>Set how many cases you have in each area and nickname them so the crew knows which is which. Lowering a number removes the highest-numbered cases.</p>

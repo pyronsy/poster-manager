@@ -1,3 +1,4 @@
+import pytest
 import json
 import re
 
@@ -15,16 +16,16 @@ def test_first_visit_goes_to_setup(client):
 
 
 def test_setup_creates_manager_and_signs_in(client):
-    response = client.post("/setup", data={"username": "boss", "display_name": "Boss", "password": "longenough1"})
+    response = client.post("/setup", data={"username": "boss", "display_name": "Boss", "email": "boss@example.com", "password": "longenough1"})
     assert response.status_code == 303
     assert client.get("/").status_code == 200
     # Setup only works once.
-    again = client.post("/setup", data={"username": "other", "display_name": "", "password": "longenough1"})
+    again = client.post("/setup", data={"username": "other", "display_name": "", "email": "boss@example.com", "password": "longenough1"})
     assert again.headers["location"] == "/login"
 
 
 def test_setup_rejects_short_password(client):
-    response = client.post("/setup", data={"username": "boss", "display_name": "", "password": "short"})
+    response = client.post("/setup", data={"username": "boss", "display_name": "", "email": "boss@example.com", "password": "short"})
     assert response.status_code == 400
     assert "at least 8" in response.text
 
@@ -112,7 +113,7 @@ def test_search_without_key_points_managers_to_settings(manager):
 
 
 def test_setup_continues_to_the_tmdb_step(client):
-    response = client.post("/setup", data={"username": "boss", "display_name": "", "password": "longenough1"})
+    response = client.post("/setup", data={"username": "boss", "display_name": "", "email": "boss@example.com", "password": "longenough1"})
     assert response.headers["location"] == "/setup/tmdb"
     assert "Step 2 of 3" in client.get("/setup/tmdb").text
 
@@ -853,3 +854,271 @@ def test_pages_have_the_phone_menu_and_labelled_table_cells(manager):
     page = manager.get("/users").text
     assert 'name="viewport"' in page and 'id="menu-toggle"' in page and 'for="menu-toggle"' in page
     assert 'data-label="Username"' in page and "<td>" not in page
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"x" * 64
+
+
+# ---------- lockout and email resets ----------
+
+@pytest.fixture()
+def outbox(monkeypatch):
+    """Stands in for the mail server: collects what would have been sent."""
+    sent = []
+    from app import mailer
+    monkeypatch.setattr(mailer, "send", lambda settings, to, subject, body: sent.append({"to": to, "subject": subject, "body": body}))
+    return sent
+
+
+MAIL = {"public_url": "https://posters.example.com", "smtp_host": "smtp.example.com", "smtp_port": "587",
+        "smtp_security": "starttls", "smtp_user": "u", "smtp_password": "p", "smtp_from": "posters@example.com"}
+
+
+def wrong(client, username, n=1):
+    out = None
+    for _ in range(n):
+        out = client.post("/login", data={"username": username, "password": "nope-nope"})
+    return out
+
+
+def test_three_wrong_passwords_lock_crew_until_an_admin_unlocks_them(manager):
+    sign_in_as_crew(manager, "sam")
+    manager.post("/logout")
+    assert "Wrong username or password" in wrong(manager, "sam", 2).text
+    third = wrong(manager, "sam")
+    assert third.status_code == 401 and "locked" in third.text and "admin" in third.text
+    good = manager.post("/login", data={"username": "sam", "password": "my-own-pass"})
+    assert good.status_code == 401 and "locked" in good.text                  # even the right password is refused
+    sign_in_as_boss(manager)
+    page = manager.get("/users").text
+    assert "Locked" in page and "Unlock and reset password" in page
+    sam = crew_ids(manager)["sam"]
+    manager.post(f"/users/{sam}/reset")
+    temp = re.search(r"Temporary password for sam: (\w+)", manager.get("/users").text).group(1)
+    manager.post("/logout")
+    assert manager.post("/login", data={"username": "sam", "password": temp}).status_code == 303
+
+
+def test_a_good_sign_in_clears_the_count(manager):
+    sign_in_as_crew(manager, "sam")
+    manager.post("/logout")
+    wrong(manager, "sam", 2)
+    assert manager.post("/login", data={"username": "sam", "password": "my-own-pass"}).status_code == 303
+    manager.post("/logout")
+    assert "locked" not in wrong(manager, "sam", 2).text
+
+
+def test_a_manager_cannot_unlock(manager):
+    sign_in_as_crew(manager, "sam")
+    sign_in_as_boss(manager)
+    manager.post("/users", data={"username": "mia", "display_name": "Mia", "role": "manager", "email": ""})
+    temp = re.search(r"Temporary password: (\w+)", manager.get("/users").text).group(1)
+    sign_in_as(manager, "mia", temp)
+    manager.post("/password", data={"current": temp, "new": "mia-own-pass", "confirm": "mia-own-pass"})
+    manager.post("/logout")
+    wrong(manager, "sam", 3)
+    sign_in_as(manager, "mia", "mia-own-pass")
+    sam = crew_ids(manager)["sam"]
+    assert manager.post(f"/users/{sam}/reset").status_code == 403
+
+
+def test_a_locked_admin_gets_an_emailed_link_that_unlocks(manager, outbox):
+    assert manager.post("/settings/email", data={**MAIL}).status_code == 303
+    assert outbox and outbox[0]["to"] == "boss@example.com"              # the test email
+    outbox.clear()
+    manager.post("/logout")
+    wrong(manager, "boss", 2)
+    third = wrong(manager, "boss")
+    assert "b***@example.com" in third.text and len(outbox) == 1
+    link = re.search(r"https://posters\.example\.com(/reset\?[^\s]+)", outbox[0]["body"]).group(1)
+    assert manager.post("/login", data={"username": "boss", "password": "longenough1"}).status_code == 401
+    assert len(outbox) == 1                                              # no second email within 5 minutes
+    form = manager.get(link)
+    assert form.status_code == 200 and "Choose a new password" in form.text and form.headers["referrer-policy"] == "no-referrer"
+    from urllib.parse import unquote
+    token = unquote(re.search(r"token=(.+)", link).group(1))
+    bad = manager.post("/reset", data={"token": token, "new": "short", "confirm": "short"})
+    assert bad.status_code == 400
+    ok = manager.post("/reset", data={"token": token, "new": "brand-new-pass", "confirm": "brand-new-pass"})
+    assert ok.status_code == 303
+    assert manager.post("/login", data={"username": "boss", "password": "brand-new-pass"}).status_code == 303
+    assert manager.get(link).status_code == 400                          # a link works once
+    assert manager.post("/reset", data={"token": token, "new": "another-pass1", "confirm": "another-pass1"}).status_code == 400
+
+
+def test_a_locked_admin_without_a_mail_server_is_told_who_to_ask(manager, outbox):
+    manager.post("/logout")
+    out = wrong(manager, "boss", 3)
+    assert "no email can be sent" in out.text and not outbox
+
+
+def test_admins_need_an_email_and_the_mail_server_is_tested(manager, outbox):
+    manager.post("/logout")
+    manager.post("/users", data={"username": "ann", "display_name": "Ann", "role": "admin", "email": ""})   # signed out: nothing happens
+    sign_in_as_boss(manager)
+    manager.post("/users", data={"username": "ann", "display_name": "Ann", "role": "admin", "email": ""})
+    assert "Admins need an email" in manager.get("/users").text and "Ann" not in manager.get("/users").text
+    manager.post("/users", data={"username": "ann", "display_name": "Ann", "role": "admin", "email": "ann@example.com"})
+    assert "Ann" in manager.get("/users").text
+    assert manager.post("/settings/email", data={**MAIL}).status_code == 303 and outbox[-1]["to"] == "boss@example.com"
+    page = manager.get("/settings").text
+    assert "smtp.example.com" in page and 'value="p"' not in page          # the saved password is never shown
+    plain = manager.post("/setup", data={"username": "x", "password": "longenough1"})   # setup is closed once someone exists
+    assert plain.headers["location"] == "/login"
+
+
+def test_setup_needs_an_email_and_tests_the_mail_server(client, outbox):
+    no_email = client.post("/setup", data={"username": "boss", "password": "longenough1"})
+    assert no_email.status_code == 400 and "email address" in no_email.text
+    done = client.post("/setup", data={"username": "boss", "email": "boss@example.com", "password": "longenough1", **MAIL})
+    assert done.status_code == 303 and outbox[-1]["to"] == "boss@example.com"
+    assert "smtp.example.com" in client.get("/settings").text
+
+
+def test_the_mail_server_form_checks_its_fields(manager, outbox):
+    bad = manager.post("/settings/email", data={**MAIL, "public_url": "posters"})
+    assert bad.status_code == 400 and "http" in bad.text
+    bad = manager.post("/settings/email", data={**MAIL, "smtp_port": "99999"})
+    assert bad.status_code == 400
+    assert manager.post("/settings/email", data={}).status_code == 303          # a blank host removes the server
+
+
+# ---------- self sign-up ----------
+
+def sign_up(client, username="newbie", password="mypassword1"):
+    return client.post("/signup", data={"username": username, "display_name": username.title(), "password": password, "confirm": password})
+
+
+def test_a_self_made_account_waits_for_verification(client):
+    client.post("/setup", data={"username": "boss", "email": "boss@example.com", "password": "longenough1"})
+    client.post("/logout")
+    assert 'href="/signup"' in client.get("/login").text and client.get("/signup").status_code == 200
+    made = sign_up(client)
+    assert made.status_code == 303 and made.headers["location"] == "/login"
+    assert client.get("/requests").status_code == 303                          # not signed in
+    pending = client.post("/login", data={"username": "newbie", "password": "mypassword1"})
+    assert pending.status_code == 401 and "waiting for a manager or admin to verify" in pending.text
+    assert "Wrong username" in client.post("/login", data={"username": "newbie", "password": "nope-nope"}).text   # wrong password says nothing about this
+    sign_in_as_boss(client)
+    page = client.get("/users").text
+    assert "Unverified" in page and "Deleted in 7 days" in page and "1 account waiting" in page
+    nid = crew_ids(client)["Newbie"]
+    assert client.post(f"/users/{nid}/verify").status_code == 303
+    assert "Unverified" not in client.get("/users").text
+    client.post("/logout")
+    assert client.post("/login", data={"username": "newbie", "password": "mypassword1"}).status_code == 303
+    assert client.get("/requests").status_code == 200
+    assert client.get("/users").status_code == 403 and client.get("/settings").status_code == 403
+
+
+def test_a_manager_can_reject_a_waiting_account(manager):
+    manager.post("/logout")
+    sign_up(manager, "spammer")
+    sign_in_as_boss(manager)
+    nid = crew_ids(manager)["Spammer"]
+    assert manager.post(f"/users/{nid}/reject").status_code == 303
+    assert "Spammer" not in manager.get("/users").text
+    assert manager.post(f"/users/{nid}/reject").status_code == 404
+    assert manager.post(f"/users/{crew_ids(manager)['Boss']}/reject").status_code == 404     # only waiting accounts can be rejected
+
+
+def test_crew_cannot_verify_anyone(manager):
+    manager.post("/logout")
+    sign_up(manager, "waiting1")
+    sign_in_as_boss(manager)
+    sign_in_as_crew(manager, "sam")
+    nid = None
+    sign_in_as_boss(manager)
+    nid = crew_ids(manager)["Waiting1"]
+    sign_in_as(manager, "sam")
+    assert manager.post(f"/users/{nid}/verify").status_code == 403 and manager.post(f"/users/{nid}/reject").status_code == 403
+
+
+def test_unverified_accounts_are_deleted_after_7_days(manager):
+    manager.post("/logout")
+    sign_up(manager, "old1"); sign_up(manager, "fresh1")
+    with db() as conn:
+        conn.execute("UPDATE users SET created_at = datetime('now', '-8 days') WHERE username = 'old1'")
+        conn.execute("UPDATE users SET created_at = datetime('now', '-6 days') WHERE username = 'fresh1'")
+    sign_in_as_boss(manager)
+    page = manager.get("/users").text
+    assert "Old1" not in page and "Fresh1" in page and "Deleted in 1 day" in page
+    with db() as conn:
+        conn.execute("UPDATE users SET verified = 1, created_at = datetime('now', '-30 days') WHERE username = 'fresh1'")
+    manager.get("/users")
+    assert "Fresh1" in manager.get("/users").text                                  # verified accounts never expire
+
+
+def test_only_25_accounts_can_wait_at_once(manager):
+    manager.post("/logout")
+    for i in range(25):
+        assert sign_up(manager, f"user{i:02d}").status_code == 303
+    full = sign_up(manager, "one-too-many")
+    assert full.status_code == 403 and "Self sign-up is full" in full.text
+    assert "Self sign-up is full" in manager.get("/signup").text
+    sign_in_as_boss(manager)
+    manager.post("/users", data={"username": "byhand", "display_name": "By Hand", "role": "crew"})     # a manager can still add people
+    assert "By Hand" in manager.get("/users").text
+    manager.post(f"/users/{crew_ids(manager)['User00']}/verify")                    # verifying one frees a place
+    manager.post("/logout")
+    assert sign_up(manager, "fits-now").status_code == 303
+
+
+def test_signup_checks_the_form(client):
+    client.post("/setup", data={"username": "boss", "email": "boss@example.com", "password": "longenough1"})
+    client.post("/logout")
+    for data, words in (({"username": "a b", "password": "mypassword1", "confirm": "mypassword1"}, "Usernames are"),
+                        ({"username": "abc", "password": "mypassword1", "confirm": "different12"}, "don't match"),
+                        ({"username": "abc", "password": "short", "confirm": "short"}, "8 characters"),
+                        ({"username": "BOSS", "password": "mypassword1", "confirm": "mypassword1"}, "already taken")):
+        response = client.post("/signup", data=data)
+        assert response.status_code == 400 and words in response.text, data
+
+
+def test_an_admin_can_turn_self_signup_off(manager):
+    assert manager.post("/settings/signup", data={}).status_code == 303
+    manager.post("/logout")
+    assert 'href="/signup"' not in manager.get("/login").text
+    assert manager.get("/signup").headers["location"] == "/login"
+    assert manager.post("/signup", data={"username": "x1", "password": "mypassword1", "confirm": "mypassword1"}).headers["location"] == "/login"
+    sign_in_as_boss(manager)
+    assert "x1" not in manager.get("/users").text
+    manager.post("/settings/signup", data={"allow": "1"})
+    manager.post("/logout")
+    assert manager.get("/signup").status_code == 200
+
+
+def test_the_print_list_shows_only_cases_and_titles(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2"})
+    manager.post("/settings/cases/outdoor", data={"area_name": "Outdoor", "count": "1"})
+    movie_id = add_movie(manager, title="Printed Movie", release="2000-01-01")
+    manager.post(f"/movies/{movie_id}/variants", data={"name": "Teaser", "kind": "one_sheet", "copies": "1"})
+    week = manager.post("/layout/suggest", data={"week": ""}).headers["location"].split("week=")[1]
+    assert "/layout/print?week=" in manager.get(f"/layout?week={week}").text
+    page = manager.get(f"/layout/print?week={week}")
+    assert page.status_code == 200 and "Case 1" in page.text and "Printed Movie" in page.text and "window.print()" in page.text
+    assert "in stock" not in page.text and "\u2605" not in page.text and "<img" not in page.text and "Teaser" not in page.text
+    assert "no layout for this week" in manager.get("/layout/print?week=2031-01-06").text
+    sign_in_as_crew(manager, "sam")
+    assert manager.get("/layout/print").status_code == 403
+
+
+def test_inventory_thumbnails_only_show_designs_in_stock(manager, monkeypatch):
+    from app import images
+    movie_id = add_movie(manager, title="Pictured")
+    with db() as conn:
+        conn.execute("UPDATE movies SET poster_path = '/tmdb-fallback.jpg' WHERE id = ?", (movie_id,))
+    assert "tmdb-fallback" not in manager.get("/").text                          # no designs at all: no picture
+    manager.post(f"/movies/{movie_id}/variants", data={"name": "Empty design", "kind": "one_sheet", "copies": "0"})
+    with db() as conn:
+        conn.execute("UPDATE poster_variants SET image_url = 'https://example.com/out-of-stock.jpg'")
+    page = manager.get("/").text
+    assert "out-of-stock.jpg" not in page and "tmdb-fallback" not in page          # only an out-of-stock design
+    manager.post(f"/movies/{movie_id}/variants", data={"name": "Teaser", "kind": "one_sheet", "copies": "2"})
+    with db() as conn:
+        conn.execute("UPDATE poster_variants SET image_url = 'https://example.com/in-stock.jpg' WHERE name = 'Teaser'")
+    page = manager.get("/").text
+    assert "in-stock.jpg" in page and "out-of-stock.jpg" not in page
+    with db() as conn:
+        conn.execute("UPDATE poster_variants SET image_url = NULL WHERE name = 'Teaser'")
+    assert "tmdb-fallback" in manager.get("/").text                              # an in-stock design with no picture of its own uses the TMDB poster

@@ -5,6 +5,16 @@
 <p class="muted">Signed in as {{ user.username }} ({{ user.role|capitalize }}).</p>
 <form method="post" action="/logout"><button>Sign out</button></form>
 
+{% if user.is_admin or user.email %}
+<h2 id="email">Email address</h2>
+<p class="muted">{% if user.is_admin %}If your account is locked after 3 wrong passwords, a reset link is sent here.{% endif %} Currently: {{ user.email or 'none' }}.</p>
+<form method="post" action="/profile/email" class="fields">
+  <label>Email <input type="email" name="email" value="{{ user.email or '' }}" autocomplete="email" required></label>
+  <label>Current password <input type="password" name="current" autocomplete="current-password" required></label>
+  <button>Save email</button>
+</form>
+{% endif %}
+
 <h2>Request history</h2>
 <p class="muted">Everything you've asked for. This list is read-only; change or cancel requests from <a href="/requests">Request a Poster</a>.</p>
 {% if not requests_ and not titles %}

@@ -33,6 +33,7 @@
 <main>
   {% if flash %}<p class="notice {{ flash.kind }}" role="status">{{ flash.text }}</p>{% endif %}
   {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+  {% if user and user.is_admin and not user.email %}<p class="notice error" role="alert"><strong>Add your email address.</strong> Admin accounts need one so a reset link can be sent if you are locked out. <a href="/profile#email">Add it on your profile</a>.</p>{% endif %}
   {% if storage_warning %}<p class="notice error" role="alert"><strong>Your data may not be saved.</strong> {{ storage_warning }}</p>{% endif %}
   {% block content %}{% endblock %}
 </main>

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Create an account{% endblock %}
+{% block content %}
+<section class="narrow">
+  <h1>Create a crew account</h1>
+  {% if full %}
+  <p class="notice error" role="alert">Self sign-up is full right now. Ask a manager or admin to create your account, or try again later.</p>
+  {% else %}
+  <p class="muted">A manager or admin has to verify your account before you can sign in. Accounts nobody verifies are deleted after 7 days.</p>
+  <form method="post" action="/signup" class="stack">
+    <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" autocapitalize="none" required></label>
+    <label>Your name <input name="display_name" value="{{ display_name or '' }}" autocomplete="name" maxlength="60"></label>
+    <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <label>Type it again <input type="password" name="confirm" autocomplete="new-password" minlength="8" required></label>
+    <button class="primary">Create account</button>
+  </form>
+  {% endif %}
+  <p class="muted"><a href="/login">Back to sign in</a></p>
+</section>
+{% endblock %}

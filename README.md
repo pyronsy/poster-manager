@@ -109,6 +109,36 @@ something at home (a NAS, say), open `config/config.json`, set `"allow_private_i
 
 Not built yet: live sync between devices, home-screen install.
 
+## Creating accounts
+
+- **Self sign-up:** the sign-in page links to **Create a crew account**. The person picks a username and password, but the
+  account is **unverified**: it can't sign in until a manager or admin presses **Verify** on the Crew page (or **Reject**
+  to remove it). Unverified accounts are deleted automatically after 7 days.
+- **Limit:** at most 25 unverified accounts can wait at once. When the list is full, the sign-up page says so, and only a
+  manager or admin can add people (verifying or rejecting someone frees a place).
+- Verified crew can browse and request posters; they can't open Crew, Settings or the manager pages. Managers and admins are
+  created by an admin (Crew page, or by changing a crew member's role). Accounts made by hand are verified from the start.
+- Admins can turn self sign-up off under **Settings, Self sign-up**.
+
+## Locked accounts and password resets
+
+- **3 wrong passwords lock an account.** Counting is per account and resets after a good sign-in. A locked account can't
+  sign in, even with the right password, until it is unlocked.
+- **Crew and managers:** an admin opens **Crew**, sees a *Locked* tag, and presses **Unlock and reset password**. That shows
+  a temporary password, which the person replaces at their next sign-in. Managers can't unlock.
+- **Admins:** every admin must have an email address (asked at first-time setup and when you create an admin; add it on your profile if
+  you started before this existed). When an admin is locked, a one-hour, one-time reset link is emailed to them
+  (at most one every 5 minutes). The link opens a page where they choose a new password, which also unlocks the account.
+- **Email server:** first-time setup has an optional *Email server* section, and Settings has an **Email for password resets**
+  section. Enter the web address people use for the site (reset links are built from it, not from whatever address a
+  visitor typed), the SMTP server, port, connection type, username, password and the "from" address. A test email goes to
+  you when you save. The password is kept in `config.json`; keep that file private.
+- **No email server, or can't reach the inbox?** On the server run
+  `docker compose exec posters python -m app.unlock <username>`. It unlocks the account and prints a
+  temporary password. This is the "Locked out" route.
+- Anyone who knows a username can lock that account by guessing wrong passwords on purpose. That is the
+  price of locking; the person gets back in with the steps above.
+
 ## Where things live
 
 | To change... | Edit |
@@ -125,5 +155,5 @@ Not built yet: live sync between devices, home-screen install.
 
 ## Before putting it on the internet
 
-This is a test build. Keep it on your home or theater network until these are added: HTTPS (via a reverse proxy),
-limits on repeated wrong-password attempts, and a backup routine.
+To reach it from outside your network, follow [docs/REMOTE-ACCESS.md](docs/REMOTE-ACCESS.md). This is still a test build, so read its security notes first. Still missing: HTTPS (via a reverse proxy),
+and a backup routine.

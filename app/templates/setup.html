@@ -8,7 +8,14 @@
   <form method="post" action="/setup" class="stack">
     <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" required></label>
     <label>Your name <input name="display_name" value="{{ display_name or '' }}" autocomplete="name"></label>
+    <label>Your email address <input type="email" name="email" value="{{ email or '' }}" autocomplete="email" required></label>
+    <span class="muted">Admin accounts are locked after 3 wrong passwords. A reset link is then sent to this address.</span>
     <label>Password <input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <details class="inline-details"{% if mail and mail.smtp_host %} open{% endif %}>
+      <summary>Email server for password resets (needed for those reset links)</summary>
+      {% set mail = mail or {'smtp_port': 587} %}
+      {% include "_mail_fields.html" %}
+    </details>
     <button class="primary">Create admin account</button>
   </form>
 </section>

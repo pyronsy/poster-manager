@@ -20,6 +20,14 @@ DEFAULTS = {
     "anticipation_decay_days": 30,   # days from opening at which a title counts half as much as one opening today
     "max_cases_per_title": 2,        # most cases one movie may fill in the same area
     "default_stars": 3.0,            # traffic weight of an inside case nobody has rated
+    "allow_signup": True,            # anyone who can reach the site may create their own crew account
+    "public_url": "",                # the address people use to reach this site; password-reset links are built from it
+    "smtp_host": "",                 # the mail server, used only for password-reset emails
+    "smtp_port": 587,
+    "smtp_security": "starttls",     # starttls, ssl or none
+    "smtp_user": "",
+    "smtp_password": "",
+    "smtp_from": "",
     "allow_private_image_hosts": False,   # true lets image links point at devices on your own network (like a NAS)
 }
 
@@ -48,7 +56,7 @@ class ConfigError(Exception):
 
 
 _lock = threading.Lock()
-_cache = {"stamp": None, "data": None, "problem": None}
+_cache = {}            # {path: {"stamp", "data", "problem"}}, one entry per settings file
 
 
 def config_path():
@@ -57,7 +65,7 @@ def config_path():
 
 def reset_cache() -> None:
     with _lock:
-        _cache.update(stamp=None, data=None, problem=None)
+        _cache.clear()
 
 
 def load_secret() -> str:
@@ -90,8 +98,9 @@ def _load() -> dict:
     path = config_path()
     stamp = _stamp(path)
     with _lock:
-        if _cache["data"] is not None and _cache["stamp"] == stamp:
-            return _cache
+        entry = _cache.get(path)
+        if entry is not None and entry["stamp"] == stamp:
+            return entry
         data, problem = {}, None
         if stamp is not None:
             try:
@@ -102,8 +111,8 @@ def _load() -> dict:
             except (OSError, ValueError) as err:
                 problem = (f"config.json couldn't be read ({err}). The app is using its default settings "
                            "until the file is fixed or deleted.")
-        _cache.update(stamp=stamp, data=data, problem=problem)
-        return _cache
+        entry = _cache[path] = {"stamp": stamp, "data": data, "problem": problem}
+        return entry
 
 
 def _coerce(value, default):
@@ -148,7 +157,7 @@ def _write(data: dict) -> None:
         raise ConfigError(f"Couldn't save settings to {path}: {err.strerror or err}. "
                           "Check that the settings folder is writable.")
     with _lock:
-        _cache.update(stamp=_stamp(path), data=ordered, problem=None)
+        _cache[path] = {"stamp": _stamp(path), "data": ordered, "problem": None}
 
 
 def save(**values) -> None:
