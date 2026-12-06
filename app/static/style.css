@@ -179,7 +179,8 @@ form.inline select { width: auto; }
 details.inline-details { display: inline-block; }
 details.inline-details summary { cursor: pointer; color: var(--accent); min-height: 2.75rem; display: inline-flex; align-items: center; }
 
-.profile-link { margin-left: auto; font-weight: 600; white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; }
+.user-area { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; }
+.profile-link { font-weight: 600; white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; }
 
 /* ---------- phones and small tablets ---------- */
 .menu-toggle, .menu-button { display: none; }
@@ -192,7 +193,7 @@ details.inline-details summary { cursor: pointer; color: var(--accent); min-heig
   /* Top bar: brand, name and a Menu button on one row; the links open underneath. */
   .top { position: sticky; top: 0; z-index: 10; gap: 0.25rem 0.75rem; }
   .brand { order: 1; flex: 1; min-height: 2.75rem; display: inline-flex; align-items: center; }
-  .profile-link { order: 2; margin-left: 0; }
+  .user-area { order: 2; margin-left: 0; }
   .menu-button { order: 3; display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0 1rem; border: 1px solid var(--line);
     border-radius: 0.5rem; cursor: pointer; color: var(--ink); background: var(--card); }
   .menu-toggle { display: block; position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -253,4 +254,7 @@ details.inline-details summary { cursor: pointer; color: var(--accent); min-heig
 .brand .muted { font-weight: 400; margin-left: 0.4rem; }
 .result .copies { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; }
 .result .copies input { width: 4.5rem; }
-.badge { display: inline-block; min-width: 1.3em; padding: 0 .4em; border-radius: 1em; background: #c0392b; color: #fff; font-size: .8em; text-align: center; line-height: 1.5; }
+.bell { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; font-size: 1.25rem; text-decoration: none; }
+.bell .badge { position: absolute; top: 0.2rem; right: 0.1rem; }
+.badge { display: inline-block; min-width: 1.25em; padding: 0 .35em; border-radius: 1em; background: #b9770e; color: #fff; font-size: .7rem; font-weight: 700; text-align: center; line-height: 1.5; }
+.badge.confirm { background: #c0392b; box-shadow: 0 0 0 2px var(--card, #fff); }   /* red: a poster is waiting for you to accept it */

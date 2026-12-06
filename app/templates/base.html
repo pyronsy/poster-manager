@@ -19,7 +19,6 @@
     {% if user.is_manager %}<a href="/layout">Layout</a>{% endif %}
     <a href="/requests">Request a Poster</a>
     {% if user.is_manager %}<a href="/requests/active">Active requests</a>{% endif %}
-    <a href="/notifications">Notifications{% if notification_count %} <span class="badge" aria-label="{{ notification_count }} waiting">{{ notification_count }}</span>{% endif %}</a>
     <a href="/requests/history">Request History</a>
     {% if user.is_manager %}
     <a href="/users">Crew</a>
@@ -28,7 +27,11 @@
     {% endif %}
     {% if user.is_admin %}<a href="/settings">Settings</a>{% endif %}
   </nav>
-  <a class="profile-link" href="/profile">{{ user.display_name }}</a>
+  <div class="user-area">
+    <a class="bell" href="/notifications" title="Notifications"
+       aria-label="Notifications{% if notification_confirm %}: {{ notification_confirm }} to confirm{% endif %}{% if notification_count %}, {{ notification_count }} waiting{% endif %}"><span aria-hidden="true">&#128276;</span>{% if notification_count %}<span class="badge{% if notification_confirm %} confirm{% endif %}" aria-hidden="true">{{ notification_count }}</span>{% endif %}</a>
+    <a class="profile-link" href="/profile">{{ user.display_name }}</a>
+  </div>
 </header>
 {% endif %}
 <main>

@@ -111,7 +111,7 @@ Not built yet: live sync between devices, home-screen install.
 
 ## Notifications and confirming receipt
 
-- Everyone has a **Notifications** tab. A red number next to it shows how many things are waiting.
+- Everyone has a **Notifications** bell (🔔) at the top right, next to their name. A number on it shows how many things are waiting. The number is **red** when a poster has been given to you and you haven't accepted it yet, and amber when posters are only ready to pick up.
 - **Ready for you:** when a person is far enough up the line to get a copy and the movie's pull date has come, the poster shows
   here as ready, so they know to ask a manager for it.
 - **Confirm you received it:** after a manager marks a poster as given, it shows here with an **Accept, I received it** button.

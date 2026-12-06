@@ -1292,7 +1292,8 @@ def test_a_person_is_told_when_a_poster_is_ready_and_confirms_receiving_it(manag
     first_sign_in(manager, "ann", ann)
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     home = manager.get("/").text
-    assert 'href="/notifications"' in home and 'class="badge"' in home
+    assert 'class="bell" href="/notifications"' in home and 'class="badge"' in home and 'badge confirm' not in home     # ready only: no red marker
+    assert home.index('class="bell"') > home.index("</nav>")                                                          # the bell sits by the profile link
     page = manager.get("/notifications").text
     assert "Ready for you" in page and "Big Movie" in page and "Accept" not in page
     request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get("/requests").text).group(1))
@@ -1307,6 +1308,7 @@ def test_a_person_is_told_when_a_poster_is_ready_and_confirms_receiving_it(manag
     sign_in_as(manager, "ann")
     page = manager.get("/notifications").text
     assert "Confirm you received it" in page and "Accept, I received it" in page and "Ready for you" not in page
+    assert 'badge confirm' in manager.get("/").text and "to confirm" in manager.get("/").text                       # red marker: needs accepting
     assert "Confirm you received it" in manager.get("/requests").text
     sign_in_as_boss(manager)
     assert manager.post(f"/notifications/{request_id}/accept").status_code == 303          # not the admin's request

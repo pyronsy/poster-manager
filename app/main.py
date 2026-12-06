@@ -80,6 +80,7 @@ def render(request: Request, name: str, user=None, status_code: int = 200, **con
         with db() as conn:
             waiting = poster_requests.notifications_for(conn, user["id"])
         context["notification_count"] = len(waiting["ready"]) + len(waiting["confirm"])
+        context["notification_confirm"] = len(waiting["confirm"])           # posters given to the person that they haven't accepted
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
 
