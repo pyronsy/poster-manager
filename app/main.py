@@ -57,7 +57,13 @@ def image_src(variant, movie=None) -> str:
 
 templates.env.globals["image_src"] = image_src
 templates.env.globals["mail_security"] = mailer.SECURITY
-templates.env.globals["signup_open"] = lambda: bool(config.get("allow_signup"))
+
+
+def signup_open() -> bool:
+    return bool(config.get("allow_signup"))
+
+
+templates.env.globals["signup_open"] = signup_open
 
 
 # ---------- small helpers ----------
@@ -1354,10 +1360,18 @@ def request_time(value: str, user, clock: str = ""):
 
 def asked_for(for_user: str, user) -> int:
     """Whose request this is. Only an admin may enter one for someone else; anyone else asking is refused."""
-    if for_user.strip().isdigit() and int(for_user) != user["id"]:
-        if not user["is_admin"]:
-            raise HTTPException(status_code=403, detail="Only an admin can add someone else to a line.")
+    if user["is_admin"]:
+        # Admins never request for themselves: they must pick an active crew or manager account.
+        if not for_user.strip().isdigit():
+            raise HTTPException(status_code=400, detail="Choose which crew member or manager this request is for.")
+        with db() as conn:
+            ok = conn.execute("SELECT 1 FROM users WHERE id = ? AND active = 1 AND verified = 1 AND role != 'admin'",
+                              (int(for_user),)).fetchone()
+        if not ok:
+            raise HTTPException(status_code=400, detail="Requests can only be entered for active crew or manager accounts.")
         return int(for_user)
+    if for_user.strip().isdigit() and int(for_user) != user["id"]:
+        raise HTTPException(status_code=403, detail="Only an admin can add someone else to a line.")
     return user["id"]
 
 
@@ -1368,7 +1382,7 @@ def local_label(made_at: str) -> str:
 
 def requestable_people(conn) -> list:
     return [dict(r) for r in conn.execute(
-        "SELECT id, display_name FROM users WHERE active = 1 AND verified = 1 ORDER BY display_name COLLATE NOCASE")]
+        "SELECT id, display_name FROM users WHERE active = 1 AND verified = 1 AND role != 'admin' ORDER BY display_name COLLATE NOCASE")]
 
 
 @app.get("/requests/new")

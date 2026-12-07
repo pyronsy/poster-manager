@@ -7,7 +7,7 @@
   <label>Search by title <input name="q" value="{{ q }}" autofocus></label>
   {% if people %}
   <label>Request for
-    <select name="for_user">{% for p in people %}<option value="{{ p.id }}"{% if (for_user and p.id|string == for_user) or (not for_user and p.id == user.id) %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}</select></label>
+    <select name="for_user" required><option value="">Choose a person…</option>{% for p in people %}<option value="{{ p.id }}"{% if for_user and p.id|string == for_user %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}</select></label>
   {% endif %}
   {% if user.is_admin %}
   <label>Date it was really asked <span class="muted">(for requests made before this app. Blank means now.)</span>

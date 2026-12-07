@@ -1356,3 +1356,22 @@ def test_anyone_can_change_their_own_name(manager):
     assert "<h1>Sammy</h1>" in manager.get("/profile").text
     sign_in_as_boss(manager)
     assert "Sammy" in manager.get("/users").text and "Big Boss" in manager.get("/users").text
+
+
+def test_admins_must_pick_a_crew_or_manager_account_when_adding_requests(manager):
+    manager.post("/users", data={"username": "sam", "display_name": "Sam", "role": "crew"})
+    manager.post("/users", data={"username": "mia", "display_name": "Mia", "role": "manager"})
+    manager.post("/users", data={"username": "ann", "display_name": "Ann", "role": "admin"})
+    ids = crew_ids(manager)
+    movie_id = stocked_movie(manager, title="Pick Test", one_sheets=1, shelters=None)
+    page = manager.get(f"/requests/new?movie_id={movie_id}").text
+    assert "Choose a person" in page and ">Sam<" in page and ">Mia<" in page
+    assert ">Boss<" not in page.split('name="for_user"')[1].split("</select>")[0]          # no admin accounts in the list
+    assert ">Ann<" not in page.split('name="for_user"')[1].split("</select>")[0]
+    base = {"movie_id": movie_id, "kind": "one_sheet"}
+    assert manager.post("/requests", data=base).status_code == 400                         # no choice made
+    assert manager.post("/requests", data={**base, "for_user": ids["Boss"]}).status_code == 400   # not for themselves
+    assert manager.post("/requests", data={**base, "for_user": ids["Ann"]}).status_code == 400    # nor another admin
+    assert manager.post("/requests/title", data={"title": "X", "kind": "one_sheet"}).status_code == 400
+    assert manager.post("/requests", data={**base, "for_user": ids["Sam"]}).status_code == 303
+    assert manager.post("/requests", data={**base, "for_user": ids["Mia"]}).status_code == 303

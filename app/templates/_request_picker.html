@@ -5,8 +5,9 @@
   <input type="hidden" name="kind" value="{{ q.kind }}">
   {% if people %}
   <label>Add someone to the {{ q.label|lower }} line
-    <select name="for_user">
-      {% for p in people %}<option value="{{ p.id }}"{% if p.id == user.id %} selected{% endif %}>{{ p.display_name }}</option>{% endfor %}
+    <select name="for_user" required>
+      <option value="">Choose a person…</option>
+      {% for p in people %}<option value="{{ p.id }}">{{ p.display_name }}</option>{% endfor %}
     </select></label>
   {% endif %}
   {% if user.is_admin %}
