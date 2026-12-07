@@ -60,6 +60,33 @@ def upgrade_roles(conn) -> None:
         conn.execute("UPDATE users SET role = 'admin' WHERE id = (SELECT MIN(id) FROM users WHERE role = 'manager')")
 
 
+def upgrade_kinds(conn) -> None:
+    """Older databases only allow the poster kinds one-sheet and standee. Allow the newer kinds too (a table's rule can't be edited
+    in place, so each table is rebuilt: the same safe steps as upgrade_roles)."""
+    import re
+    pattern = r"kind\s+IN\s*\(\s*'one_sheet'\s*,\s*'bus_shelter'\s*\)"
+    rebuilt = False
+    for table in ("poster_variants", "poster_requests", "title_requests"):
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        if not row or not re.search(pattern, row["sql"]):
+            continue
+        ddl = re.sub(pattern, "kind IN ('one_sheet', 'bus_shelter', 'shelter', 'banner')", row["sql"], count=1)
+        ddl = re.sub(r"CREATE TABLE\s+(IF NOT EXISTS\s+)?\"?" + table + r"\"?", f"CREATE TABLE {table}_new", ddl, count=1, flags=re.I)
+        conn.commit()
+        conn.execute("PRAGMA foreign_keys = OFF")            # standard SQLite table rebuild: other tables keep pointing at the name
+        try:
+            conn.executescript(f"BEGIN; {ddl}; INSERT INTO {table}_new SELECT * FROM {table}; DROP TABLE {table}; "
+                               f"ALTER TABLE {table}_new RENAME TO {table}; COMMIT;")
+        except Exception:
+            conn.execute("ROLLBACK") if conn.in_transaction else None
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+        rebuilt = True
+    if rebuilt:
+        conn.executescript(SCHEMA.read_text())               # a rebuilt table loses its indexes: make them again
+
+
 def init_db() -> None:
     with db() as conn:
         conn.executescript(SCHEMA.read_text())
@@ -72,11 +99,14 @@ def init_db() -> None:
             conn.execute("ALTER TABLE poster_requests ADD COLUMN received_at TEXT")
             # posters given out before confirmations existed are already done: they go straight to the archive
             conn.execute("UPDATE poster_requests SET received_at = COALESCE(resolved_at, datetime('now')) WHERE status = 'given'")
+        if "other_kinds" not in {row["name"] for row in conn.execute("PRAGMA table_info(layouts)")}:
+            conn.execute("ALTER TABLE layouts ADD COLUMN other_kinds INTEGER NOT NULL DEFAULT 0")
         title_columns = {row["name"] for row in conn.execute("PRAGMA table_info(title_requests)")}
         for column, kind in (("tmdb_id", "INTEGER"), ("release_date", "TEXT"), ("poster_path", "TEXT")):
             if column not in title_columns:
                 conn.execute(f"ALTER TABLE title_requests ADD COLUMN {column} {kind}")
         upgrade_roles(conn)
+        upgrade_kinds(conn)
         case_columns = {row["name"] for row in conn.execute("PRAGMA table_info(cases)")}
         if "stars" not in case_columns:
             conn.execute("ALTER TABLE cases ADD COLUMN stars REAL CHECK (stars IS NULL OR stars BETWEEN 1 AND 5)")

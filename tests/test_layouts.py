@@ -131,3 +131,52 @@ def test_view_warns_about_movies_that_should_be_pulled():
         inside = next(a for a in view["areas"] if a["key"] == "inside")
         assert "Pull now" in inside["cases"][0]["warning"] and inside["cases"][1]["warning"] == ""
         assert view["options"][0]["title"] == "Old"
+
+
+def add_standee(conn, movie_id, copies=5):
+    return conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (?, 'Standee', 'bus_shelter', ?)",
+                        (movie_id, copies)).lastrowid
+
+
+def test_only_one_sheets_are_suggested_or_selectable_for_a_layout():
+    with fresh_db() as conn:
+        movie_id, one_sheet = add_movie(conn, "Both", 100, day(-5))
+        standee = add_standee(conn, movie_id)
+        only_standee = conn.execute("INSERT INTO movies (title, popularity, release_date) VALUES ('Standee Only', 90, ?)", (day(-5),)).lastrowid
+        add_standee(conn, only_standee)
+        start = layouts.monday_of(None)
+        layout_id = layouts.suggest(conn, start)
+        used = {r["variant_id"] for r in conn.execute("SELECT variant_id FROM layout_slots WHERE layout_id = ?", (layout_id,))}
+        assert used == {one_sheet}                                    # never the standee, and a standee-only title is skipped
+        layouts.save_slots(conn, layout_id, [(1, ""), (2, ""), (3, ""), (4, ""), (5, "")])
+        layouts.save_slots(conn, layout_id, [(1, str(standee)), (2, str(one_sheet))])
+        assert titles_by_case(conn, layout_id) == {2: "Both"}         # the standee choice is refused
+        options = layouts.build_view(conn, layouts.find(conn, start), date.today())["options"]
+        assert [v["id"] for group in options for v in group["variants"]] == [one_sheet]
+        assert "Standee Only" not in [group["title"] for group in options]
+
+
+def test_the_include_other_kinds_option_suggests_standee_titles_and_is_off_by_default():
+    with fresh_db() as conn:
+        both, one_sheet = add_movie(conn, "Both", 100, day(-5), copies=1)
+        standee = add_standee(conn, both, copies=9)                       # more standee copies than one-sheets
+        only = conn.execute("INSERT INTO movies (title, popularity, release_date) VALUES ('Standee Only', 90, ?)", (day(-5),)).lastrowid
+        only_standee = add_standee(conn, only)
+        start = layouts.monday_of(None)
+
+        def used(layout_id):
+            return {r["variant_id"] for r in conn.execute("SELECT variant_id FROM layout_slots WHERE layout_id = ?", (layout_id,))}
+
+        plain = layouts.suggest(conn, start)
+        assert used(plain) == {one_sheet} and layouts.find(conn, start)["other_kinds"] == 0
+        assert layouts.suggest(conn, start, other_kinds=True) == plain      # same week, same row, now with the option on
+        assert layouts.find(conn, start)["other_kinds"] == 1
+        assert used(plain) == {one_sheet, standee, only_standee}            # the title's one-sheet is used first; its second case needs the standee
+        view = layouts.build_view(conn, layouts.find(conn, start), date.today())
+        assert {v["id"] for g in view["options"] for v in g["variants"]} == {one_sheet, standee, only_standee}
+        layouts.save_slots(conn, plain, [(1, str(standee))])                # allowed for a layout suggested with the option
+        assert used(plain) >= {standee}
+        layouts.suggest(conn, start)                                        # suggesting again without it goes back to one-sheets
+        assert used(plain) == {one_sheet}
+        layouts.save_slots(conn, plain, [(1, str(standee))])
+        assert standee not in used(plain)

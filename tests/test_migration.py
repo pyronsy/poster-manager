@@ -133,3 +133,52 @@ def test_old_per_person_ratings_become_fixed_case_ratings():
         assert stars == [4.5, 2.0, None]                       # team averages kept, unrated stays unrated
         conn.execute("DELETE FROM users")
         assert [r["stars"] for r in conn.execute("SELECT stars FROM cases ORDER BY id")] == [4.5, 2.0, None]
+
+
+def test_old_databases_accept_the_newer_poster_kinds_without_losing_data():
+    from app.db import SCHEMA
+    if db_path().exists():
+        db_path().unlink()
+    new_rule, old_rule = "kind IN ('one_sheet', 'bus_shelter', 'shelter', 'banner')", "kind IN ('one_sheet', 'bus_shelter')"
+    old = sqlite3.connect(db_path())
+    old.executescript(SCHEMA.read_text().replace(new_rule, old_rule))          # the tables as earlier versions made them
+    old.executescript("""
+        INSERT INTO users (username, display_name, role, password_hash) VALUES ('a', 'A', 'crew', 'x');
+        INSERT INTO movies (title) VALUES ('M');
+        INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Teaser', 'one_sheet', 4), (1, 'Huge', 'bus_shelter', 2);
+        INSERT INTO poster_requests (movie_id, user_id, kind, variant_id) VALUES (1, 1, 'bus_shelter', 2);
+        INSERT INTO title_requests (user_id, title, kind) VALUES (1, 'Other', 'one_sheet');
+        INSERT INTO layouts (week_start) VALUES ('2026-12-07');
+        INSERT INTO cases (area, position) VALUES ('inside', 1);
+        INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (1, 1, 2);
+    """)
+    old.commit(); old.close()
+    with sqlite3.connect(db_path()) as check:
+        try:
+            check.execute("INSERT INTO poster_variants (movie_id, name, kind) VALUES (1, 'B', 'banner')")
+            raise AssertionError("the old rule should refuse a banner")
+        except sqlite3.IntegrityError:
+            pass
+
+    init_db(); init_db()                                    # twice: the upgrade must be safe to repeat
+    with db() as conn:
+        for kind in ("shelter", "banner"):
+            conn.execute("INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, ?, ?, 1)", (kind, kind))
+            conn.execute("INSERT INTO title_requests (user_id, title, kind) VALUES (1, ?, ?)", (kind, kind))
+        conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind) VALUES (1, 1, 'banner')")
+        assert [(r["name"], r["kind"], r["copies"]) for r in conn.execute("SELECT * FROM poster_variants WHERE id <= 2 ORDER BY id")] == [
+            ("Teaser", "one_sheet", 4), ("Huge", "bus_shelter", 2)]
+        assert conn.execute("SELECT variant_id FROM poster_requests WHERE kind = 'bus_shelter'").fetchone()[0] == 2
+        assert conn.execute("SELECT variant_id FROM layout_slots").fetchone()[0] == 2           # links to designs survive the rebuild
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'one_active_request'").fetchone()   # and so do the indexes
+        try:
+            conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind) VALUES (1, 1, 'banner')")
+            raise AssertionError("one active request per person, movie and kind")
+        except sqlite3.IntegrityError:
+            pass
+        try:
+            conn.execute("INSERT INTO poster_variants (movie_id, name, kind) VALUES (1, 'X', 'poster')")
+            raise AssertionError("unknown kinds are still refused")
+        except sqlite3.IntegrityError:
+            pass
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

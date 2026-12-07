@@ -557,7 +557,7 @@ def test_asking_twice_is_refused(manager):
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     assert "Already asked" in manager.get(f"/requests/new?movie_id={movie_id}").text
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "nonsense"})
-    assert "Choose one-sheet or standee" in manager.get(f"/requests/new?movie_id={movie_id}").text
+    assert "Choose the kind of poster" in manager.get(f"/requests/new?movie_id={movie_id}").text
 
 
 def test_people_past_the_stock_are_marked_short(manager):
@@ -1375,3 +1375,44 @@ def test_admins_must_pick_a_crew_or_manager_account_when_adding_requests(manager
     assert manager.post("/requests/title", data={"title": "X", "kind": "one_sheet"}).status_code == 400
     assert manager.post("/requests", data={**base, "for_user": ids["Sam"]}).status_code == 303
     assert manager.post("/requests", data={**base, "for_user": ids["Mia"]}).status_code == 303
+
+
+def test_layout_pick_lists_offer_one_sheets_only(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "2"})
+    movie_id = stocked_movie(manager, title="Both Kinds", one_sheets=2, shelters=1)
+    manager.post(f"/movies/{movie_id}/dates", data={"release_date": "2000-01-01", "pull_date": ""})
+    standee_only = add_movie(manager, title="Standee Only", release="2000-01-01")
+    manager.post(f"/movies/{standee_only}/variants", data={"name": "Huge", "kind": "bus_shelter", "copies": "3"})
+    page = manager.get(manager.post("/layout/suggest", data={"week": ""}).headers["location"]).text
+    assert "Teaser, 2 in stock" in page and "Huge" not in page and "Standee Only" not in page
+
+
+def test_suggest_option_for_titles_with_only_non_one_sheets(manager):
+    manager.post("/settings/cases/inside", data={"area_name": "Inside", "count": "3"})
+    standee_only = add_movie(manager, title="Standee Only", release="2000-01-01")
+    manager.post(f"/movies/{standee_only}/variants", data={"name": "Huge", "kind": "bus_shelter", "copies": "3"})
+    page = manager.get("/layout").text
+    assert 'name="other_kinds"' in page and "checked" not in page.split('name="other_kinds"')[1].split(">")[0]   # off by default
+    plain = manager.get(manager.post("/layout/suggest", data={"week": ""}).headers["location"]).text
+    assert "Standee Only" not in plain
+    with_option = manager.get(manager.post("/layout/suggest", data={"week": "", "other_kinds": "1"}).headers["location"]).text
+    assert "Standee Only" in with_option and "Huge (Standee)" in with_option
+    assert 'name="other_kinds" value="1" checked' in with_option                     # "Suggest again" remembers the choice
+
+
+def test_bus_shelters_and_banners_are_poster_kinds(manager):
+    movie_id = add_movie(manager, title="Wide Release", release="2000-01-01")
+    page = manager.get(f"/movies/{movie_id}").text
+    assert all(label in page for label in ("One-sheet", "Standee", "Bus shelter", "Banner"))                    # the "add a poster" choices
+    for name, kind in (("Shelter ad", "shelter"), ("Lobby banner", "banner")):
+        assert manager.post(f"/movies/{movie_id}/variants", data={"name": name, "kind": kind, "copies": "2"}).status_code == 303
+    manager.post(f"/movies/{movie_id}/variants", data={"name": "Odd", "kind": "mural", "copies": "1"})        # unknown kind: refused
+    page = manager.get(f"/movies/{movie_id}").text
+    assert "Shelter ad" in page and "Lobby banner" in page and "Odd" not in page
+    manager.post("/users", data={"username": "sam", "display_name": "Sam", "role": "crew"})
+    sam = crew_ids(manager)["Sam"]
+    for kind in ("shelter", "banner"):
+        assert manager.post("/requests", data={"movie_id": movie_id, "kind": kind, "for_user": sam}).status_code == 303
+    active = manager.get("/requests/active").text
+    assert "Bus shelter" in active and "Banner" in active
+    assert 'value="banner"' in manager.get("/requests/title?q=x").text                                      # the "type it in" form

@@ -1,6 +1,6 @@
 """Crew poster requests: who is in line for a poster of a movie, and who comes up short.
 
-Every movie has one line per kind of poster (one-sheets and standees are counted separately).
+Every movie has one line per kind of poster (one-sheets, standees, bus shelters and banners are counted separately).
 The line is ordered only by when each person asked (earliest first). Everyone is treated equally.
 A request names one specific design (a poster variant), or "any design".
 
@@ -14,8 +14,10 @@ from datetime import date
 
 from .status import parse_date
 
-KINDS = ("one_sheet", "bus_shelter")
-LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
+# The kinds of poster. "bus_shelter" is the original second kind and is still labelled Standee, so existing data keeps its meaning;
+# "shelter" is the Bus shelter kind that was added later, and "banner" the Banner kind.
+KINDS = ("one_sheet", "bus_shelter", "shelter", "banner")
+LABELS = {"one_sheet": "One-sheet", "bus_shelter": "Standee", "shelter": "Bus shelter", "banner": "Banner"}
 
 
 class RequestError(Exception):
@@ -89,7 +91,7 @@ def check_design(conn, movie_id: int, kind: str, variant_id):
 
 def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None, created_at=None) -> int:
     if kind not in KINDS:
-        raise RequestError("Choose one-sheet or standee.")
+        raise RequestError("Choose the kind of poster.")
     variant_id = check_design(conn, movie_id, kind, variant_id)
     existing = conn.execute(
         "SELECT status FROM poster_requests WHERE movie_id = ? AND user_id = ? AND kind = ? AND status IN ('waiting', 'given')",
@@ -216,7 +218,7 @@ def add_title_request(conn, user_id: int, title: str, kind: str, tmdb_id=None, r
     With a tmdb_id the request is matched to that TMDB title, so it can be connected automatically when the title is added."""
     title = " ".join(title.split())
     if kind not in KINDS:
-        raise RequestError("Choose one-sheet or standee.")
+        raise RequestError("Choose the kind of poster.")
     if not title:
         raise RequestError("Enter the title you're looking for.")
     if len(title) > 200:

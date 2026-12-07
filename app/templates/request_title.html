@@ -35,8 +35,7 @@
     <a class="button" href="/requests/new?movie_id={{ in_inventory[r.tmdb_id] }}">Already in inventory, request it</a>
   {% else %}
     <select name="kind" aria-label="Poster for {{ r.title }}">
-      <option value="one_sheet">One-sheet</option>
-      <option value="bus_shelter">Standee</option>
+      {% for key, label in kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
     </select>
     <button class="primary">Request</button>
   {% endif %}
@@ -53,8 +52,7 @@
   <label>Title <input name="title" value="{{ q }}" required maxlength="200"></label>
   <label>Poster
     <select name="kind">
-      <option value="one_sheet">One-sheet</option>
-      <option value="bus_shelter">Standee</option>
+      {% for key, label in kinds.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
     </select></label>
   <button>Request this title</button>
 </form>

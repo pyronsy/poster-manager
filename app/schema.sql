@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS poster_variants (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
+  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter', 'shelter', 'banner')),
   copies INTEGER NOT NULL DEFAULT 0 CHECK (copies >= 0),
   in_rotation INTEGER NOT NULL DEFAULT 1,
   image_url TEXT,               -- optional link to a picture of this design
@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS layouts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   week_start TEXT NOT NULL UNIQUE,
   locked INTEGER NOT NULL DEFAULT 0,
+  other_kinds INTEGER NOT NULL DEFAULT 0,          -- 1: this layout may also hold standees and other non one-sheet posters
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -104,7 +105,7 @@ CREATE TABLE IF NOT EXISTS poster_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
+  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter', 'shelter', 'banner')),
   variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,   -- the design asked for; empty means any design
   status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'given', 'cancelled')),
   given_variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,
@@ -124,7 +125,7 @@ CREATE TABLE IF NOT EXISTS title_requests (
   tmdb_id INTEGER,            -- the TMDB title this request is matched to (empty if typed by hand)
   release_date TEXT,
   poster_path TEXT,
-  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter')),
+  kind TEXT NOT NULL CHECK (kind IN ('one_sheet', 'bus_shelter', 'shelter', 'banner')),
   status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'cancelled')),
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT

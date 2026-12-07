@@ -21,28 +21,38 @@ def week_label(start: date) -> str:
     return f"Week of {start:%b} {start.day}, {start.year}"
 
 
+LAYOUT_KIND = "one_sheet"        # layouts hold one-sheets only, unless a layout was suggested with "include other kinds" switched on
+
+
 def find(conn, start: date):
     return conn.execute("SELECT * FROM layouts WHERE week_start = ?", (start.isoformat(),)).fetchone()
 
 
-def _planner_movies(conn) -> list:
+def _planner_movies(conn, other_kinds: bool = False) -> list:
     movies = {r["id"]: {**dict(r), "variants": []} for r in conn.execute(
         "SELECT id, release_date, pull_date, popularity FROM movies")}
-    for v in conn.execute("SELECT id, movie_id, copies, in_rotation FROM poster_variants"):
+    for v in conn.execute("SELECT id, movie_id, copies, in_rotation, kind FROM poster_variants WHERE kind = ? OR ?",
+                          (LAYOUT_KIND, 1 if other_kinds else 0)):
         movies[v["movie_id"]]["variants"].append(dict(v))
     return list(movies.values())
 
 
-def suggest(conn, start: date) -> int:
-    """Create (or replace) the week's layout with a fresh suggestion. Returns the layout id."""
+def suggest(conn, start: date, other_kinds: bool = False) -> int:
+    """Create (or replace) the week's layout with a fresh suggestion. Returns the layout id.
+
+    Only one-sheets are suggested, unless `other_kinds` is on: then titles that only have standees or other posters in
+    inventory are suggested too (a title's one-sheet is still preferred when it has one). The choice is kept on the layout,
+    so the pick lists and manual edits for that week follow it."""
     layout = find(conn, start)
     if layout and layout["locked"]:
         raise LockedError()
     if layout:
         layout_id = layout["id"]
         conn.execute("DELETE FROM layout_slots WHERE layout_id = ?", (layout_id,))
+        conn.execute("UPDATE layouts SET other_kinds = ? WHERE id = ?", (1 if other_kinds else 0, layout_id))
     else:
-        layout_id = conn.execute("INSERT INTO layouts (week_start) VALUES (?)", (start.isoformat(),)).lastrowid
+        layout_id = conn.execute("INSERT INTO layouts (week_start, other_kinds) VALUES (?, ?)",
+                                 (start.isoformat(), 1 if other_kinds else 0)).lastrowid
 
     ratings = cases.rating_summary(conn)
     case_rows = []
@@ -54,7 +64,7 @@ def suggest(conn, start: date) -> int:
 
     # Judge each title as of the week being planned (or today, if that week has already started).
     reference = max(date.today(), start)
-    assignment = planner.suggest(case_rows, _planner_movies(conn), reference)
+    assignment = planner.suggest(case_rows, _planner_movies(conn, other_kinds), reference)
     for case_id, variant_id in assignment.items():
         conn.execute("INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (?, ?, ?)",
                      (layout_id, case_id, variant_id))
@@ -63,10 +73,12 @@ def suggest(conn, start: date) -> int:
 
 def save_slots(conn, layout_id: int, pairs) -> None:
     """Apply manual edits. `pairs` is [(case_id, variant_id text)]; blank text empties the case."""
-    if conn.execute("SELECT locked FROM layouts WHERE id = ?", (layout_id,)).fetchone()["locked"]:
+    layout = conn.execute("SELECT locked, other_kinds FROM layouts WHERE id = ?", (layout_id,)).fetchone()
+    if layout["locked"]:
         raise LockedError()
     valid_cases = {r["id"] for r in conn.execute("SELECT id FROM cases")}
-    valid_variants = {r["id"] for r in conn.execute("SELECT id FROM poster_variants")}
+    valid_variants = {r["id"] for r in conn.execute("SELECT id FROM poster_variants WHERE kind = ? OR ?",
+                                                    (LAYOUT_KIND, layout["other_kinds"]))}
     for case_id, variant_text in pairs:
         if case_id not in valid_cases:
             continue
@@ -137,8 +149,10 @@ def build_view(conn, layout, reference: date) -> dict:
         variant["status"] = run_status(variant["release_date"], variant["pull_date"], reference)
         variants[variant["id"]] = variant
 
-    options = []                      # variants grouped by movie, for the pick lists
+    options = []                      # the pickable posters grouped by movie (one-sheets, unless this layout allows other kinds)
     for variant in variants.values():
+        if variant["kind"] != LAYOUT_KIND and not layout["other_kinds"]:
+            continue
         if not options or options[-1]["movie_id"] != variant["movie_id"]:
             options.append({"movie_id": variant["movie_id"], "title": variant["title"], "variants": []})
         options[-1]["variants"].append(variant)

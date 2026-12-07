@@ -21,7 +21,7 @@ from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
 
 BASE = Path(__file__).parent
-KINDS = {"one_sheet": "One-sheet", "bus_shelter": "Standee"}
+KINDS = dict(poster_requests.LABELS)       # kind key -> label, in the order shown in the pick lists
 
 
 @asynccontextmanager
@@ -1165,18 +1165,18 @@ def layout_print(request: Request, week: str = "", user=Depends(require_manager)
 
 
 @app.post("/layout/suggest")
-def layout_suggest(request: Request, week: str = Form(""), user=Depends(require_manager)):
+def layout_suggest(request: Request, week: str = Form(""), other_kinds: str = Form(""), user=Depends(require_manager)):
     start = layouts.monday_of(week)
     with db() as conn:
         if not cases.is_configured(conn):
             flash(request, "Set up your poster cases first.", "error")
             return go("/settings#cases")
         try:
-            layouts.suggest(conn, start)
+            layouts.suggest(conn, start, other_kinds=bool(other_kinds))
         except layouts.LockedError:
             flash(request, "That week is locked. Unlock it to get a new suggestion.", "error")
             return go(layout_url(start))
-        log(conn, user, "suggest_layout", layouts.week_label(start))
+        log(conn, user, "suggest_layout", layouts.week_label(start) + (", including non one-sheets" if other_kinds else ""))
     flash(request, "Here's a suggested layout. Change anything by hand, save, then lock the week.")
     return go(layout_url(start))
 

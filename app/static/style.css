@@ -258,3 +258,6 @@ details.inline-details summary { cursor: pointer; color: var(--accent); min-heig
 .bell .badge { position: absolute; top: 0.2rem; right: 0.1rem; }
 .badge { display: inline-block; min-width: 1.25em; padding: 0 .35em; border-radius: 1em; background: #b9770e; color: #fff; font-size: .7rem; font-weight: 700; text-align: center; line-height: 1.5; }
 .badge.confirm { background: #c0392b; box-shadow: 0 0 0 2px var(--card, #fff); }   /* red: a poster is waiting for you to accept it */
+
+label.check { display: flex; gap: 0.5rem; align-items: center; font-weight: normal; margin: 0.5rem 0; }
+label.check input { width: auto; flex: none; }

@@ -35,11 +35,15 @@ def _rank_key(score_of):
 
 
 def _best_variant(movie, stock):
-    """The in-rotation variant with the most copies left, or None if none has a copy."""
+    """The in-rotation variant with the most copies left, or None if none has a copy. A one-sheet always wins over another
+    kind of poster, so those are only used for a title that has no one-sheet left."""
     best = None
     for variant in movie["variants"]:
         left = stock.get(variant["id"], 0)
-        if left > 0 and (best is None or left > stock[best["id"]]):
+        if left <= 0:
+            continue
+        key = (variant.get("kind", "one_sheet") == "one_sheet", left)
+        if best is None or key > (best.get("kind", "one_sheet") == "one_sheet", stock[best["id"]]):
             best = variant
     return best
 
