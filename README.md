@@ -109,6 +109,12 @@ something at home (a NAS, say), open `config/config.json`, set `"allow_private_i
 
 Not built yet: live sync between devices, home-screen install.
 
+## Profile
+
+Everyone, including admins, can change the name shown to the crew on their **profile** page (the bell's neighbour at the top
+right). The username used to sign in doesn't change. Admins and managers can still see it on the Crew page. Name changes are
+recorded in the activity log. Password and (for admins) email changes are on the same page.
+
 ## Notifications and confirming receipt
 
 - Everyone has a **Notifications** bell (🔔) at the top right, next to their name. A number on it shows how many things are waiting. The number is **red** when a poster has been given to you and you haven't accepted it yet, and amber when posters are only ready to pick up.
@@ -138,9 +144,9 @@ Not built yet: live sync between devices, home-screen install.
 - **Admins only** can add a request on behalf of someone else (to stop line-jumping or padding a line): on the request page for a
   movie, pick the person from **Add someone to the line**, or choose **Request for** on the "title not in inventory" page.
   Managers and crew can only ask for themselves, and the server refuses anything else.
-- **Admins only** can also fill in **Date and time it was really asked**. Use it to enter requests made on paper or by
+- **Admins only** can also fill in **Date it was really asked** and, optionally, **Time of day**. Use it to enter requests made on paper or by
   message before the app was in use. That date, not today's, sets the request's place in line, so earlier asks come first.
-  Times are the server's local time. Dates in the future or before the year 2000 are refused.
+  Leave the time blank and the request gets the current time of day, so two old requests entered for the same date keep the order you entered them. Times are the server's local time. Dates in the future or before the year 2000 are refused.
 - A dated request for a title that isn't in inventory keeps its date when the title is later added.
 - Every entry is recorded in the activity log, including the date given.
 - People who are inactive or waiting to be verified can't be chosen.

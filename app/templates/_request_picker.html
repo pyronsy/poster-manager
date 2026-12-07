@@ -10,8 +10,10 @@
     </select></label>
   {% endif %}
   {% if user.is_admin %}
-  <label>Date and time it was really asked <span class="muted">(only for requests made before this app. Leave blank for now.)</span>
-    <input type="datetime-local" name="request_date"></label>
+  <label>Date it was really asked <span class="muted">(only for requests made before this app. Leave blank for now.)</span>
+    <input type="date" name="request_date"></label>
+  <label>Time of day <span class="muted">(optional. Blank uses the time of day it is now.)</span>
+    <input type="time" name="request_clock"></label>
   {% endif %}
   <fieldset class="designs">
     <legend>Which {{ q.label|lower }} design do you want?</legend>

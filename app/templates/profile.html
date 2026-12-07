@@ -5,6 +5,13 @@
 <p class="muted">Signed in as {{ user.username }} ({{ user.role|capitalize }}).</p>
 <form method="post" action="/logout"><button>Sign out</button></form>
 
+<h2 id="name">Your name</h2>
+<p class="muted">This is the name shown to the crew and on your requests. Your username ({{ user.username }}) stays the same and is what you sign in with.</p>
+<form method="post" action="/profile/name" class="fields">
+  <label>Name <input name="display_name" value="{{ user.display_name }}" maxlength="60" autocomplete="name" required></label>
+  <button>Save name</button>
+</form>
+
 {% if user.is_admin or user.email %}
 <h2 id="email">Email address</h2>
 <p class="muted">{% if user.is_admin %}If your account is locked after 3 wrong passwords, a reset link is sent here.{% endif %} Currently: {{ user.email or 'none' }}.</p>

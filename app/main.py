@@ -489,6 +489,27 @@ def profile(request: Request, user=Depends(require_user)):
     return _profile_page(request, user)
 
 
+@app.post("/profile/name")
+def profile_name(request: Request, display_name: str = Form(""), user=Depends(require_user)):
+    name = " ".join(display_name.split())
+    if not name:
+        problem = "Enter the name you want shown."
+    elif len(name) > 60:
+        problem = "Names can be up to 60 characters."
+    elif any(not ch.isprintable() for ch in name):
+        problem = "That name has characters that can't be shown."
+    else:
+        problem = None
+    if problem:
+        return _profile_page(request, user, status_code=400, error=problem)
+    if name != user["display_name"]:
+        with db() as conn:
+            conn.execute("UPDATE users SET display_name = ? WHERE id = ?", (name, user["id"]))
+            log(conn, user, "change_name", f"{user['display_name']} to {name}")
+    flash(request, "Name saved.")
+    return go("/profile")
+
+
 @app.post("/profile/email")
 def profile_email(request: Request, email: str = Form(""), current: str = Form(""), user=Depends(require_user)):
     email = email.strip()
@@ -1308,14 +1329,17 @@ def former_crew(request: Request, user=Depends(require_manager)):
     return render(request, "former_crew.html", user, people=people)
 
 
-def request_time(value: str, user):
+def request_time(value: str, user, clock: str = ""):
     """For admins entering a request that was made before this app was used: when it was really made.
-    Returns (UTC time text or None, problem or None). The time typed is the server's local time. Blank means now."""
-    value = value.strip()
+    Returns (UTC time text or None, problem or None). The date, and the time if given, are the server's local time.
+    A date with no time gets the current time of day; no date at all means now."""
+    value, clock = value.strip(), clock.strip()
     if not value:
         return None, None
     if not user["is_admin"]:
         raise HTTPException(status_code=403, detail="Only an admin can set the date of a request.")
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        value += "T" + (clock if clock else datetime.now().strftime("%H:%M:%S"))      # no time typed: use the time of day it is now
     try:
         when = datetime.fromisoformat(value)
     except ValueError:
@@ -1337,6 +1361,11 @@ def asked_for(for_user: str, user) -> int:
     return user["id"]
 
 
+def local_label(made_at: str) -> str:
+    """A UTC time from request_time() as the server's local 'YYYY-MM-DD HH:MM'."""
+    return datetime.strptime(made_at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+
+
 def requestable_people(conn) -> list:
     return [dict(r) for r in conn.execute(
         "SELECT id, display_name FROM users WHERE active = 1 AND verified = 1 ORDER BY display_name COLLATE NOCASE")]
@@ -1356,11 +1385,12 @@ def new_request(request: Request, movie_id: int = 0, user=Depends(require_user))
 
 @app.post("/requests")
 def create_request(request: Request, movie_id: int = Form(...), kind: str = Form(...), variant_id: str = Form(""),
-                   for_user: str = Form(""), request_date: str = Form(""), user=Depends(require_user)):
+                   for_user: str = Form(""), request_date: str = Form(""), request_clock: str = Form(""),
+                   user=Depends(require_user)):
     target_id = asked_for(for_user, user)
     design_id = int(variant_id) if variant_id.strip().isdigit() else None
     destination = f"/requests/new?movie_id={movie_id}"        # a failed request stays on the design page
-    made_at, problem = request_time(request_date, user)
+    made_at, problem = request_time(request_date, user, request_clock)
     if problem:
         flash(request, problem, "error")
         return go(destination)
@@ -1380,12 +1410,13 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
         return go(destination)
     flash(request, f"Requested the {poster_requests.LABELS[kind].lower()} poster ({design['name'] if design else 'any design'}) "
                    f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}.")
-          + (f" Dated {request_date.strip().replace('T', ' ')}, so it holds that place in line." if made_at else ""))
+          + (f" Dated {local_label(made_at)}, so it holds that place in line." if made_at else ""))
     return go("/requests")                 # a submitted request returns to the main Request a Poster page
 
 
 @app.get("/requests/title")
-def find_title(request: Request, q: str = "", for_user: str = "", request_date: str = "", user=Depends(require_user)):
+def find_title(request: Request, q: str = "", for_user: str = "", request_date: str = "", request_clock: str = "",
+               user=Depends(require_user)):
     """Search TMDB for a title that isn't in the inventory, so the request can be matched to it."""
     results, error = [], None
     if q.strip():
@@ -1398,18 +1429,19 @@ def find_title(request: Request, q: str = "", for_user: str = "", request_date: 
         people = requestable_people(conn) if user["is_admin"] else None
     return render(request, "request_title.html", user, q=q, results=results, error=error, searched=bool(q.strip()),
                   in_inventory=in_inventory, tmdb_ready=tmdb.configured(), people=people,
-                  for_user=for_user if user["is_admin"] else "", request_date=request_date if user["is_admin"] else "")
+                  for_user=for_user if user["is_admin"] else "", request_date=request_date if user["is_admin"] else "",
+                  request_clock=request_clock if user["is_admin"] else "")
 
 
 @app.post("/requests/title")
 def create_title_request(request: Request, title: str = Form(""), kind: str = Form(""), tmdb_id: str = Form(""),
                          release_date: str = Form(""), poster_path: str = Form(""), for_user: str = Form(""),
-                         request_date: str = Form(""), user=Depends(require_user)):
+                         request_date: str = Form(""), request_clock: str = Form(""), user=Depends(require_user)):
     """Ask for a poster of a title that isn't in the inventory (no movie record is created).
     Managers can do it for someone else, and admins can give the date it was really asked."""
     tid = int(tmdb_id) if tmdb_id.strip().isdigit() else None
     target_id = asked_for(for_user, user)
-    made_at, problem = request_time(request_date, user)
+    made_at, problem = request_time(request_date, user, request_clock)
     if problem:
         flash(request, problem, "error")
         return go("/requests/title")
@@ -1427,7 +1459,7 @@ def create_title_request(request: Request, title: str = Form(""), kind: str = Fo
     who = "you" if target_id == user["id"] else person["display_name"]
     flash(request, f"Asked for the {poster_requests.LABELS[kind].lower()} poster of {' '.join(title.split())} for {who}. "
                    "It isn't in the inventory yet. When a manager adds it, the request connects automatically for any design"
-                   + (f", keeping its date of {request_date.strip().replace('T', ' ')}." if made_at else "."))
+                   + (f", keeping its date of {local_label(made_at)}." if made_at else "."))
     return go("/requests")
 
 

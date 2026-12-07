@@ -1221,7 +1221,7 @@ def test_an_admin_can_enter_a_past_request_for_someone_else(manager):
     # Sam asks through the app now; Kim asked on paper last year and is entered afterwards by the admin.
     manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "variant_id": "", "for_user": ids["Sam"]})
     done = manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "variant_id": "", "for_user": ids["Kim"],
-                                           "request_date": "2025-03-01T10:30"})
+                                           "request_date": "2025-03-01", "request_clock": "10:30"})
     assert done.status_code == 303
     active = manager.get("/requests/active").text
     assert active.index("Kim") < active.index("Sam")                    # the older date holds the better place
@@ -1255,10 +1255,10 @@ def test_an_admin_can_enter_a_past_request_for_a_title_not_in_inventory(manager,
     monkeypatch.setattr(tmdb, "search_movies", lambda q: [{"tmdb_id": 55, "title": "Missing Film", "release_date": "2020-01-01",
                                                           "popularity": 1, "poster_path": ""}])
     monkeypatch.setattr(tmdb, "get_key", lambda: "k")
-    page = manager.get(f"/requests/title?q=missing&for_user={sam}&request_date=2024-05-05T12:00").text
-    assert 'name="request_date" value="2024-05-05T12:00"' in page
+    page = manager.get(f"/requests/title?q=missing&for_user={sam}&request_date=2024-05-05&request_clock=12:00").text
+    assert 'name="request_date" value="2024-05-05"' in page and 'name="request_clock" value="12:00"' in page
     done = manager.post("/requests/title", data={"title": "Missing Film", "tmdb_id": "55", "kind": "one_sheet",
-                                                 "for_user": sam, "request_date": "2024-05-05T12:00"})
+                                                 "for_user": sam, "request_date": "2024-05-05", "request_clock": "12:00"})
     assert done.status_code == 303
     assert "Missing Film" in manager.get("/requests/active").text
     manager.post("/movies/add", data={"title": "Missing Film", "tmdb_id": "55", "release_date": ""})   # adding the title connects the request and keeps the old date
@@ -1323,3 +1323,36 @@ def test_a_person_is_told_when_a_poster_is_ready_and_confirms_receiving_it(manag
     assert "Given, waiting" not in manager.get("/requests/active").text
     assert manager.post(f"/requests/{request_id}/undo").status_code == 303
     assert "Big Movie" in manager.get("/requests/history").text                              # still archived: confirmed ones can't be undone
+
+
+def test_a_dated_request_with_no_time_gets_the_current_time_of_day(manager):
+    from datetime import datetime
+    movie_id = stocked_movie(manager, title="No Clock", shelters=None)
+    make_crew(manager, "sam", "Sam")
+    sam = crew_ids(manager)["Sam"]
+    before = datetime.now().replace(microsecond=0)
+    manager.post("/requests", data={"movie_id": movie_id, "kind": "one_sheet", "for_user": sam, "request_date": "2025-03-01"})
+    after = datetime.now()
+    with db() as conn:
+        stamp = conn.execute("SELECT created_at FROM poster_requests WHERE movie_id = ?", (movie_id,)).fetchone()[0]
+    from datetime import timezone
+    local = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    assert local.date().isoformat() == "2025-03-01"
+    assert before.time().replace(microsecond=0) <= local.time() <= after.time()           # the time of day it was entered
+
+
+def test_anyone_can_change_their_own_name(manager):
+    assert 'action="/profile/name"' in manager.get("/profile").text
+    assert manager.post("/profile/name", data={"display_name": "  Big   Boss  "}).status_code == 303
+    page = manager.get("/profile").text
+    assert "<h1>Big Boss</h1>" in page and "Signed in as boss" in page                    # extra spaces tidied, username unchanged
+    assert "change_name" in manager.get("/activity").text
+    for bad, words in (("   ", "Enter the name"), ("x" * 61, "up to 60")):
+        response = manager.post("/profile/name", data={"display_name": bad})
+        assert response.status_code == 400 and words in response.text
+    assert "<h1>Big Boss</h1>" in manager.get("/profile").text
+    sign_in_as_crew(manager, "sam")
+    manager.post("/profile/name", data={"display_name": "Sammy"})
+    assert "<h1>Sammy</h1>" in manager.get("/profile").text
+    sign_in_as_boss(manager)
+    assert "Sammy" in manager.get("/users").text and "Big Boss" in manager.get("/users").text
