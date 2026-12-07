@@ -44,7 +44,7 @@
 {% if user.is_manager %}
 <form method="post" action="/layout/suggest">
   <input type="hidden" name="week" value="{{ start }}">
-  <label class="check"><input type="checkbox" name="other_kinds" value="1"> Also suggest titles that have non one-sheets (such as standees) in inventory</label>
+  <label class="check"><input type="checkbox" name="other_kinds" value="1"> Include titles that also have Standees, Bus Shelters and Banners</label>
   <button class="primary">Suggest a layout</button>
 </form>
 <p class="muted">Outdoor cases get what's playing, most popular first. Inside cases get what's coming soon, with the most anticipated titles in the highest-rated cases. {% if user.is_admin %}<a href="/settings#cases">Set the case ratings</a> to tune where those go.{% else %}An admin sets the case ratings in Settings.{% endif %}</p>
@@ -84,7 +84,7 @@
   <form method="post" action="/layout/{{ layout.id }}/lock"><button>Lock this week</button></form>
   <form method="post" action="/layout/suggest" onsubmit="return confirm('Replace this layout with a new suggestion? Your manual changes will be lost.')">
     <input type="hidden" name="week" value="{{ start }}">
-    <label class="check"><input type="checkbox" name="other_kinds" value="1"{% if layout.other_kinds %} checked{% endif %}> Include non one-sheets</label>
+    <label class="check"><input type="checkbox" name="other_kinds" value="1"{% if layout.other_kinds %} checked{% endif %}> Include titles that also have Standees, Bus Shelters and Banners</label>
     <button>Suggest again</button>
   </form>
   {% endif %}
