@@ -30,9 +30,11 @@ def find(conn, start: date):
 
 def _planner_movies(conn, other_kinds: bool = False) -> list:
     movies = {r["id"]: {**dict(r), "variants": []} for r in conn.execute(
-        "SELECT id, release_date, pull_date, popularity FROM movies")}
+        "SELECT id, release_date, pull_date, popularity FROM movies WHERE archived_at IS NULL")}
     for v in conn.execute("SELECT id, movie_id, copies, in_rotation, kind FROM poster_variants WHERE kind = ? OR ?",
                           (LAYOUT_KIND, 1 if other_kinds else 0)):
+        if v["movie_id"] not in movies:          # an archived title
+            continue
         movies[v["movie_id"]]["variants"].append(dict(v))
     return list(movies.values())
 

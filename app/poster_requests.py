@@ -12,7 +12,7 @@ finds nothing left is marked short. When a manager hands a poster over, that cop
 from collections import Counter
 from datetime import date
 
-from .status import parse_date
+from .status import parse_date, run_status
 
 # The kinds of poster. "bus_shelter" is the original second kind and is still labelled Standee, so existing data keeps its meaning;
 # "shelter" is the Bus shelter kind that was added later, and "banner" the Banner kind.
@@ -29,26 +29,45 @@ def rank(waiting: list, stocks: dict) -> list:
 
     waiting: entries with id, created_at and variant_id (None means any design).
     stocks:  {variant_id: copies in stock} for the designs of this kind.
-    Each result has position (1, 2, 3...), gets (True or False) and gets_variant_id (the design they would get)."""
+    Each result has position (1, 2, 3...), gets (True or False), gets_variant_id (the design they would get) and
+    open_designs (the designs a manager may give them).
+
+    1. As many people are guaranteed a poster as there are copies in stock, counted from the front of the line as if
+       everyone had asked for any design. Everyone after that point is Short.
+    2. Those people who asked for a specific design are given it, front of the line first. If that design has run out
+       they are Short.
+    3. Those who asked for any design are given what is left, and may only be offered the designs that still have copies.
+    A person in the guaranteed group whose design ran out has design_gone set, with swap_designs, the designs they could
+    change to. They keep their place: they change their design or cancel, and cancelling lets the next person in line in."""
     ordered = sorted(waiting, key=lambda r: (r["created_at"], r["id"]))
     remaining = dict(stocks)
-    still_wanted = Counter(r.get("variant_id") for r in ordered if r.get("variant_id") in remaining)
-    ranked = []
-    for place, entry in enumerate(ordered, start=1):
+    guaranteed = sum(max(0, copies) for copies in stocks.values())
+    demand = Counter(r.get("variant_id") for r in ordered)
+    results = [{**entry, "position": place, "gets": False, "gets_variant_id": None, "open_designs": [],
+                # the designs this person may switch to: only ones with more copies than people already asking for them by name
+                "change_to": sorted(v for v, copies in stocks.items() if v != entry.get("variant_id") and copies > demand[v])}
+               for place, entry in enumerate(ordered, start=1)]
+    inside = results[:guaranteed]
+    for entry in inside:                                              # specific designs first
         design = entry.get("variant_id")
-        got = None
-        if design in remaining:
-            still_wanted[design] -= 1
-            if remaining[design] > 0:
-                got = design
-        else:
-            choices = [variant for variant, copies in remaining.items() if copies > 0]
-            if choices:
-                got = max(choices, key=lambda v: (remaining[v] - still_wanted[v], remaining[v], -v))
-        if got is not None:
+        if design in remaining and remaining[design] > 0:
+            remaining[design] -= 1
+            entry.update(gets=True, gets_variant_id=design, open_designs=[design])
+    left = {v for v, copies in remaining.items() if copies > 0}       # what the any-design people can still choose from
+    for entry in inside:                                              # in the guaranteed group, but their design ran out
+        if entry.get("variant_id") in stocks and not entry["gets"]:
+            swap = sorted(left & set(entry["change_to"]))
+            entry.update(design_gone=True, swap_designs=swap, change_to=swap)
+    for entry in inside:
+        if entry.get("variant_id") in stocks:
+            continue
+        choices = [v for v in left if remaining[v] > 0]
+        entry["open_designs"] = sorted(left)
+        if choices:
+            got = max(choices, key=lambda v: (remaining[v], -v))
             remaining[got] -= 1
-        ranked.append({**entry, "position": place, "gets": got is not None, "gets_variant_id": got})
-    return ranked
+            entry.update(gets=True, gets_variant_id=got)
+    return results
 
 
 def queues_for(conn, movie_id=None) -> dict:
@@ -89,6 +108,21 @@ def check_design(conn, movie_id: int, kind: str, variant_id):
     return variant_id
 
 
+KEEP_PLACE_MINUTES = 30
+
+
+def kept_place(conn, movie_id: int, user_id: int, kind: str):
+    """The time in line of this person's request for the same poster if they cancelled it in the last 30 minutes, else None.
+    Asking again that soon puts them back where they were. A request that management closed or voided never keeps its place."""
+    row = conn.execute(
+        """SELECT created_at, resolved_at >= datetime('now', ?) AS recent, no_stock_at, voided_at FROM poster_requests
+           WHERE movie_id = ? AND user_id = ? AND kind = ? AND status = 'cancelled'
+           ORDER BY resolved_at DESC, id DESC LIMIT 1""", (f"-{KEEP_PLACE_MINUTES} minutes", movie_id, user_id, kind)).fetchone()
+    if row is None or not row["recent"] or row["no_stock_at"] or row["voided_at"]:
+        return None
+    return row["created_at"] if row else None
+
+
 def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None, created_at=None) -> int:
     if kind not in KINDS:
         raise RequestError("Choose the kind of poster.")
@@ -100,8 +134,70 @@ def add_request(conn, movie_id: int, user_id: int, kind: str, variant_id=None, c
         raise RequestError("Already asked for this poster. It's waiting in line." if existing["status"] == "waiting"
                            else "Already got this poster.")
     # created_at is only given when an admin enters a request that was made before the app was used: it sets the place in line
+    created_at = created_at or kept_place(conn, movie_id, user_id, kind)
     return conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, variant_id, created_at) VALUES (?, ?, ?, ?, COALESCE(?, datetime('now')))",
                         (movie_id, user_id, kind, variant_id, created_at)).lastrowid
+
+
+NOTICE_NO_STOCK = ("This title is either already removed and distributed, or a poster was never received. "
+                   "Management may void this request.")
+NOTICE_BUSY = ("This is a highly requested title. Please note requests are first come, first served, "
+               "and there may not be enough posters to go around.")
+
+
+def stock_of(conn, movie_id: int, kind: str) -> int:
+    return conn.execute("SELECT COALESCE(SUM(copies), 0) AS n FROM poster_variants WHERE movie_id = ? AND kind = ?",
+                        (movie_id, kind)).fetchone()["n"]
+
+
+def ever_stocked(conn, movie_id: int, kind: str) -> bool:
+    """True if this kind of poster for this movie has ever had a count above 0."""
+    return conn.execute("SELECT 1 FROM stocked_history WHERE movie_id = ? AND kind = ?", (movie_id, kind)).fetchone() is not None
+
+
+def request_notice(conn, movie, kind: str, today=None, variant_id=None):
+    """A message for someone who has just asked for a poster, or None.
+    A pulled or already-open title with none in stock gets the first message; a line longer than the stock gets the second."""
+    today = today or date.today()
+    stock = stock_of(conn, movie["id"], kind)
+    opened = parse_date(movie["release_date"])
+    if stock == 0 and (run_status(movie["release_date"], movie["pull_date"], today) == "pull_now" or (opened and opened < today)):
+        return NOTICE_NO_STOCK
+    waiting = conn.execute("SELECT COUNT(*) AS n FROM poster_requests WHERE movie_id = ? AND kind = ? AND status = 'waiting'",
+                           (movie["id"], kind)).fetchone()["n"]
+    if stock > 0 and waiting > stock:
+        return NOTICE_BUSY
+    if variant_id is not None:                      # a specific design chosen by more people than there are copies of it
+        copies = conn.execute("SELECT copies FROM poster_variants WHERE id = ?", (variant_id,)).fetchone()
+        chosen = conn.execute("SELECT COUNT(*) AS n FROM poster_requests WHERE variant_id = ? AND status = 'waiting'", (variant_id,)).fetchone()["n"]
+        if copies is not None and chosen > copies["copies"]:
+            return NOTICE_BUSY
+    return None
+
+
+def void(conn, request_id: int):
+    """Management voids a waiting request for a poster that was never in inventory. It leaves the line and is marked as voided."""
+    row = get_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    if ever_stocked(conn, row["movie_id"], row["kind"]):
+        raise RequestError("This kind of poster has been in inventory before, so the request can't be voided. Cancel it instead if it is no longer wanted.")
+    conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now'), voided_at = datetime('now') WHERE id = ?",
+                 (request_id,))
+    return row
+
+
+NOTICE_CLOSED = "We're sorry, but there were more requests ahead of you than we had posters. Good luck next time."
+
+
+def close_no_stock(conn, request_id: int):
+    """A manager closes a waiting request because the posters ran out before its turn. The person is told in their notifications."""
+    row = get_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    conn.execute("UPDATE poster_requests SET status = 'cancelled', resolved_at = datetime('now'), no_stock_at = datetime('now') WHERE id = ?",
+                 (request_id,))
+    return row
 
 
 def get_request(conn, request_id: int):
@@ -119,6 +215,12 @@ def set_design(conn, request_id: int, variant_id):
     if row["status"] != "waiting":
         raise RequestError("That request isn't waiting any more.")
     variant_id = check_design(conn, row["movie_id"], row["kind"], variant_id)
+    if variant_id is not None and variant_id != row["variant_id"]:
+        entry = next((e for e in queues_for(conn, row["movie_id"]).get((row["movie_id"], row["kind"]), empty_queue())["waiting"]
+                      if e["id"] == request_id), None)
+        if entry is not None and variant_id not in entry["change_to"]:
+            raise RequestError("You can only switch to a design that has more copies than people already asking for it. "
+                               "Choose Any design, or one of the designs offered.")
     conn.execute("UPDATE poster_requests SET variant_id = ? WHERE id = ?", (variant_id, request_id))
     return row
 
@@ -154,6 +256,11 @@ def give(conn, request_id: int, variant_id: int):
         raise RequestError(f"Pick one of this movie's {LABELS[row['kind']].lower()} posters.")
     if variant["copies"] < 1:
         raise RequestError(f"There are no copies of {variant['name']} left.")
+    entry = next((e for e in queues_for(conn, row["movie_id"]).get((row["movie_id"], row["kind"]), empty_queue())["waiting"]
+                  if e["id"] == request_id), None)
+    if entry is not None and variant_id not in entry["open_designs"]:
+        raise RequestError(f"{variant['name']} can't go to {row['display_name']}: that design is needed by other people in "
+                           "line who asked for it by name, or isn't one of the designs left for them.")
     conn.execute("UPDATE poster_variants SET copies = copies - 1 WHERE id = ?", (variant_id,))
     conn.execute("UPDATE poster_requests SET status = 'given', given_variant_id = ?, resolved_at = datetime('now') WHERE id = ?",
                  (variant_id, request_id))
@@ -191,9 +298,32 @@ def notifications_for(conn, user_id: int) -> dict:
             if entry["user_id"] == user_id and not entry["received_at"]:
                 confirm.append({"id": entry["id"], "movie_id": movie_id, "title": movie["title"], "kind_label": LABELS[kind],
                                 "design": designs.get(entry["given_variant_id"]), "when": (entry["resolved_at"] or "")[:10]})
+    closed = [{"id": r["id"], "movie_id": r["movie_id"], "title": r["title"], "kind_label": LABELS[r["kind"]], "when": (r["no_stock_at"] or "")[:10]}
+              for r in conn.execute(
+                  """SELECT r.id, r.movie_id, r.kind, r.no_stock_at, m.title FROM poster_requests r JOIN movies m ON m.id = r.movie_id
+                     WHERE r.user_id = ? AND r.no_stock_at IS NOT NULL AND r.no_stock_seen_at IS NULL
+                     ORDER BY r.no_stock_at DESC, r.id DESC""", (user_id,))]
     ready.sort(key=lambda n: n["title"].lower())
     confirm.sort(key=lambda n: n["when"], reverse=True)
-    return {"ready": ready, "confirm": confirm}
+    swap = []
+    for (movie_id, kind), queue in queues_for(conn).items():
+        movie = movies.get(movie_id)
+        for entry in queue["waiting"]:
+            if movie and entry["user_id"] == user_id and entry.get("design_gone"):
+                swap.append({"id": entry["id"], "movie_id": movie_id, "title": movie["title"], "kind_label": LABELS[kind],
+                             "design": designs.get(entry["variant_id"]),
+                             "options": [designs[v] for v in entry["swap_designs"] if v in designs]})
+    swap.sort(key=lambda n: n["title"].lower())
+    return {"ready": ready, "confirm": confirm, "closed": closed, "closed_message": NOTICE_CLOSED, "swap": swap}
+
+
+
+
+def dismiss_closed(conn, request_id: int, user_id: int) -> None:
+    row = get_request(conn, request_id)
+    if row["user_id"] != user_id or not row["no_stock_at"]:
+        raise RequestError("That message isn't yours to dismiss.")
+    conn.execute("UPDATE poster_requests SET no_stock_seen_at = datetime('now') WHERE id = ?", (request_id,))
 
 
 def undo_give(conn, request_id: int) -> bool:
@@ -302,7 +432,7 @@ def listing(conn, statuses=("waiting",), user_active=None, order="r.created_at, 
         where += " AND r.user_id = ?"
         args.append(user_id)
     rows = conn.execute(
-        f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at, r.received_at,
+        f"""SELECT r.id, r.movie_id, r.user_id, r.kind, r.status, r.created_at, r.resolved_at, r.received_at, r.voided_at, r.no_stock_at,
                    u.display_name, u.active, m.title,
                    asked.name AS design_name, given.name AS given_name
             FROM poster_requests r

@@ -99,6 +99,13 @@ def init_db() -> None:
             conn.execute("ALTER TABLE poster_requests ADD COLUMN received_at TEXT")
             # posters given out before confirmations existed are already done: they go straight to the archive
             conn.execute("UPDATE poster_requests SET received_at = COALESCE(resolved_at, datetime('now')) WHERE status = 'given'")
+        for column in ("voided_at", "no_stock_at", "no_stock_seen_at"):
+            if column not in request_columns:
+                conn.execute(f"ALTER TABLE poster_requests ADD COLUMN {column} TEXT")
+        movie_columns = {row["name"] for row in conn.execute("PRAGMA table_info(movies)")}
+        for column, ddl in (("archived_at", "TEXT"), ("keep_active", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in movie_columns:
+                conn.execute(f"ALTER TABLE movies ADD COLUMN {column} {ddl}")
         if "other_kinds" not in {row["name"] for row in conn.execute("PRAGMA table_info(layouts)")}:
             conn.execute("ALTER TABLE layouts ADD COLUMN other_kinds INTEGER NOT NULL DEFAULT 0")
         title_columns = {row["name"] for row in conn.execute("PRAGMA table_info(title_requests)")}
@@ -107,6 +114,9 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE title_requests ADD COLUMN {column} {kind}")
         upgrade_roles(conn)
         upgrade_kinds(conn)
+        # Remember what has ever been in stock, for databases made before that was tracked: what is in stock now, and what was handed out.
+        conn.execute("INSERT OR IGNORE INTO stocked_history (movie_id, kind) SELECT movie_id, kind FROM poster_variants WHERE copies > 0")
+        conn.execute("INSERT OR IGNORE INTO stocked_history (movie_id, kind) SELECT DISTINCT movie_id, kind FROM poster_requests WHERE status = 'given'")
         case_columns = {row["name"] for row in conn.execute("PRAGMA table_info(cases)")}
         if "stars" not in case_columns:
             conn.execute("ALTER TABLE cases ADD COLUMN stars REAL CHECK (stars IS NULL OR stars BETWEEN 1 AND 5)")

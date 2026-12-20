@@ -7,6 +7,8 @@
     <h1>{{ movie.title }}</h1>
     <span class="pill">{{ movie.status_label }}</span>
     <p>{{ movie.total }} in stock</p>
+    {% if movie.archived_at %}<div class="notice">This title is in the {% if user.is_manager %}<a href="/archive">archive</a>.{% else %}archive.{% endif %}{% if user.is_manager %}
+      <form method="post" action="/movies/{{ movie.id }}/restore" class="inline"><button>Bring back to inventory</button></form>{% endif %}</div>{% endif %}
     <form method="post" action="/movies/{{ movie.id }}/dates" class="fields">
       <label>Opens <input type="date" name="release_date" value="{{ movie.release_date or '' }}"></label>
       <label>Pull on <input type="date" name="pull_date" value="{{ movie.pull_date or '' }}"></label>
@@ -117,6 +119,11 @@
 
 {% if user.is_manager %}
 <h2>Remove this movie</h2>
+{% if not movie.archived_at %}
+<form method="post" action="/movies/{{ movie.id }}/archive" onsubmit="return confirm('Move this movie to the archive?')">
+  <button>Move to archive</button>
+</form>
+{% endif %}
 <form method="post" action="/movies/{{ movie.id }}/delete" onsubmit="return confirm('Delete this movie and all its variants?')">
   <button class="danger">Delete movie</button>
 </form>

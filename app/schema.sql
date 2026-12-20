@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS movies (
   pull_date TEXT,               -- YYYY-MM-DD, set by hand
   popularity REAL NOT NULL DEFAULT 0,
   poster_path TEXT,             -- TMDB image path, e.g. /abc123.jpg
+  archived_at TEXT,             -- set when the title is moved to the archive (see archive.py); empty = in the inventory
+  keep_active INTEGER NOT NULL DEFAULT 0,   -- 1 after someone brings a title back: the automatic move leaves it alone
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -111,6 +113,9 @@ CREATE TABLE IF NOT EXISTS poster_requests (
   given_variant_id INTEGER REFERENCES poster_variants(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT,
+  no_stock_at TEXT,         -- set when a manager closes the request because the posters ran out before its turn
+  no_stock_seen_at TEXT,    -- set when the person dismisses that message in their notifications
+  voided_at TEXT,           -- set when management voids a request for a title that never had stock
   received_at TEXT          -- when the person confirmed they got a given poster; that moves the request to the archive
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_request
@@ -130,3 +135,15 @@ CREATE TABLE IF NOT EXISTS title_requests (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   resolved_at TEXT
 );
+
+-- Which kinds of poster a movie has ever had in stock. Kept by the triggers below, so it survives a count going back to 0.
+-- A waiting request for a kind that was never stocked can be voided by management.
+CREATE TABLE IF NOT EXISTS stocked_history (
+  movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  PRIMARY KEY (movie_id, kind)
+);
+CREATE TRIGGER IF NOT EXISTS stocked_after_insert AFTER INSERT ON poster_variants WHEN NEW.copies > 0
+BEGIN INSERT OR IGNORE INTO stocked_history (movie_id, kind) VALUES (NEW.movie_id, NEW.kind); END;
+CREATE TRIGGER IF NOT EXISTS stocked_after_update AFTER UPDATE OF copies ON poster_variants WHEN NEW.copies > 0
+BEGIN INSERT OR IGNORE INTO stocked_history (movie_id, kind) VALUES (NEW.movie_id, NEW.kind); END;

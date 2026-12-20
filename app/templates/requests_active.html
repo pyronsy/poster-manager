@@ -17,7 +17,7 @@
     <td data-label="Person">{{ r.display_name }}</td>
     <td data-label="Design">{{ r.design_name or 'Any design' }}</td>
     <td data-label="Asked">{{ r.created_at[:10] }}</td>
-    <td data-label="Status">{% if r.gets %}<span class="pill ok">Gets one</span>{% else %}<span class="pill short">Short</span>{% endif %}</td>
+    <td data-label="Status">{% if r.gets %}<span class="pill ok">Gets one</span>{% elif r.design_gone %}<span class="pill short">Design ran out</span> <span class="muted">Needs to change design or cancel</span>{% else %}<span class="pill short">Short</span>{% endif %}</td>
     <td data-label="Actions">
       {% if r.give_block %}
       <span class="muted">Can't be given yet. {{ r.give_block }}</span>
@@ -40,6 +40,8 @@
         </form>
       </details>
       <form method="post" action="/requests/{{ r.id }}/cancel" class="inline"><button>Cancel</button></form>
+      <form method="post" action="/requests/{{ r.id }}/no-stock" class="inline" onsubmit="return confirm('Close this request as no stock remaining? {{ r.display_name }} will be told there were more requests ahead of them than posters.')"><button>No stock remaining</button></form>
+      {% if r.voidable %}<form method="post" action="/requests/{{ r.id }}/void" class="inline" onsubmit="return confirm('Void this request? This poster was never in inventory.')"><button class="danger">Void</button></form>{% endif %}
     </td>
   </tr>
   {% endfor %}

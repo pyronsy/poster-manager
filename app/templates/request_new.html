@@ -5,7 +5,8 @@
 <p><a href="/requests">Back to Request a Poster</a></p>
 <h1>Request a poster for {{ movie.title }}</h1>
 <p class="muted">Pick a design, or ask for any design. Your place in line is set by when you asked.</p>
-{% for q in request_lines if q.designs %}
+{% set has_designs = request_lines|selectattr("designs")|list|length > 0 %}
+{% for q in request_lines if q.designs or (q.kind == "one_sheet" and not has_designs) %}
 <section class="queue">
   <h2>{{ q.label }} posters <span class="muted">{{ q.stock }} in stock, {{ q.waiting|length }} waiting</span></h2>
   {% if q.mine and not people %}
@@ -15,6 +16,5 @@
   {% endif %}
 </section>
 {% else %}
-<p class="empty">No posters have been added to this movie's inventory yet.</p>
 {% endfor %}
 {% endblock %}

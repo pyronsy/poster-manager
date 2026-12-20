@@ -1416,3 +1416,36 @@ def test_bus_shelters_and_banners_are_poster_kinds(manager):
     active = manager.get("/requests/active").text
     assert "Bus shelter" in active and "Banner" in active
     assert 'value="banner"' in manager.get("/requests/title?q=x").text                                      # the "type it in" form
+
+
+def test_archive_tab_lists_pulled_titles_and_lets_a_manager_bring_one_back(manager):
+    from datetime import date, timedelta
+    from app.db import db
+    old = (date.today() - timedelta(days=30)).isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    with db() as conn:
+        conn.execute("INSERT INTO movies (title, release_date, pull_date) VALUES ('Old Film', ?, ?)", (old, yesterday))
+        conn.execute("INSERT INTO movies (title, release_date) VALUES ('Current Film', ?)", (old,))
+    home = manager.get("/").text
+    assert "Old Film" not in home and "Current Film" in home
+    page = manager.get("/archive")
+    assert page.status_code == 200 and "Old Film" in page.text and "Current Film" not in page.text
+    movie_id = 1
+    assert manager.post(f"/movies/{movie_id}/restore").status_code == 303
+    assert "Old Film" in manager.get("/").text
+    assert "Old Film" in manager.get("/").text and "Old Film" not in manager.get("/archive").text
+
+
+def test_archive_is_managers_only_and_requests_show_notices(manager):
+    from datetime import date, timedelta
+    from app.db import db
+    old = (date.today() - timedelta(days=30)).isoformat()
+    with db() as conn:
+        conn.execute("INSERT INTO movies (title, release_date, pull_date, archived_at) VALUES ('Gone Film', ?, ?, datetime('now'))", (old, old))
+    assert "/archive" in manager.get("/").text
+    sign_in_as_crew(manager, "cleo")
+    assert "/archive" not in manager.get("/").text
+    assert manager.get("/archive").status_code == 403
+    assert manager.get("/requests/new?movie_id=1").status_code == 200
+    manager.post("/requests", data={"movie_id": "1", "kind": "one_sheet", "variant_id": ""})
+    assert "may void this request" in manager.get("/requests").text

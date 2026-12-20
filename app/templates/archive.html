@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Archive{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Archive</h1></div>
+<p class="muted">Titles past their pull date that have no posters left, or have posters that nobody has requested, are moved here automatically. {% if user.is_manager %}Open a title to bring it back. Only managers see this page; crew can still request any title.{% endif %}</p>
+{% if not movies %}
+<p class="empty">Nothing is archived yet.</p>
+{% else %}
+<table>
+  <thead><tr><th>Title</th><th>Pulled</th><th>In stock</th><th>Archived</th></tr></thead>
+  <tbody>
+  {% for m in movies %}
+    <tr>
+      <td><a href="/movies/{{ m.id }}">{{ m.title }}</a></td>
+      <td>{{ m.pull_date or "" }}</td>
+      <td>{{ m.total }}</td>
+      <td>{{ m.archived_at[:10] }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

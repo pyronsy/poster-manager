@@ -28,7 +28,29 @@
 </ul>
 {% endif %}
 
-{% if not confirm and not ready %}
+{% if swap %}
+<h2>Your design ran out</h2>
+<p class="muted">There are enough posters for your place in line, but not of the design you chose. Change your design on <a href="/requests">Request a Poster</a> and you keep your place, or cancel the request so the next person in line can have the poster.</p>
+<ul class="request-list">
+  {% for n in swap %}
+  <li><a href="/movies/{{ n.movie_id }}">{{ n.title }}</a>, {{ n.kind_label|lower }}{% if n.design %}, {{ n.design }}{% endif %}.
+    {% if n.options %}Still available: {{ n.options|join(", ") }}.{% else %}No other design is left.{% endif %}
+    <a href="/requests">Change or cancel</a></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if closed %}
+<h2>Requests closed</h2>
+<ul class="request-list">
+  {% for n in closed %}
+  <li><a href="/movies/{{ n.movie_id }}">{{ n.title }}</a>, {{ n.kind_label|lower }}. {{ closed_message }}
+    <form method="post" action="/notifications/{{ n.id }}/dismiss" class="inline"><button>Dismiss</button></form></li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if not confirm and not ready and not closed and not swap %}
 <p class="empty">You're all caught up. When a poster you asked for is ready, it shows up here.</p>
 {% endif %}
 {% endblock %}

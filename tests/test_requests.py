@@ -4,6 +4,10 @@ from app import cases, config, poster_requests as pr
 from app.db import db, db_path, init_db
 
 
+def only_ready_and_confirm(news):
+    return {"ready": news["ready"], "confirm": news["confirm"]}
+
+
 def entry(request_id, asked, **extra):
     return {"id": request_id, "created_at": asked, **extra}
 
@@ -32,7 +36,8 @@ def test_ranking_does_not_change_the_input():
 def test_a_specific_design_only_gets_a_copy_of_that_design():
     line = pr.rank([entry(1, "a", variant_id=1), entry(2, "b", variant_id=1), entry(3, "c", variant_id=2)],
                    {1: 1, 2: 1})
-    assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(True, 1), (False, None), (True, 2)]
+    # two copies, so only the first two in line are guaranteed one; the third is past that point and is Short
+    assert [(r["gets"], r["gets_variant_id"]) for r in line] == [(True, 1), (False, None), (False, None)]
 
 
 def test_a_specific_design_that_is_sold_out_is_short_even_if_others_remain():
@@ -393,18 +398,18 @@ def test_notifications_follow_a_poster_from_ready_to_received():
         second = pr.add_request(conn, 1, 2, "one_sheet")
         conn.execute("UPDATE poster_variants SET copies = 1 WHERE id = 1")
         conn.execute("UPDATE movies SET pull_date = ? WHERE id = 1", ((date.today() + timedelta(days=3)).isoformat(),))
-        assert pr.notifications_for(conn, 1) == {"ready": [], "confirm": []}                  # before the pull date nothing is ready
+        assert only_ready_and_confirm(pr.notifications_for(conn, 1)) == {"ready": [], "confirm": []}                  # before the pull date nothing is ready
         conn.execute("UPDATE movies SET pull_date = ? WHERE id = 1", (date.today().isoformat(),))
         mine = pr.notifications_for(conn, 1)
         assert [n["id"] for n in mine["ready"]] == [first] and mine["ready"][0]["design"] == "Teaser"
-        assert pr.notifications_for(conn, 2) == {"ready": [], "confirm": []}                  # second in line, only one copy: short
+        assert only_ready_and_confirm(pr.notifications_for(conn, 2)) == {"ready": [], "confirm": []}                  # second in line, only one copy: short
         pr.give(conn, first, 1)
         after = pr.notifications_for(conn, 1)
         assert after["ready"] == [] and [n["id"] for n in after["confirm"]] == [first]
         expect_error(lambda: pr.receive(conn, first, 2), "belongs to someone else")
         expect_error(lambda: pr.receive(conn, second, 2), "hasn't been marked as given")
         pr.receive(conn, first, 1)
-        assert pr.notifications_for(conn, 1) == {"ready": [], "confirm": []}
+        assert only_ready_and_confirm(pr.notifications_for(conn, 1)) == {"ready": [], "confirm": []}
         expect_error(lambda: pr.receive(conn, first, 1), "already confirmed")
         expect_error(lambda: pr.undo_give(conn, first), "can't be undone")
         archive = [r for r in pr.listing(conn, ("given",)) if r["received_at"]]
@@ -423,4 +428,88 @@ def test_posters_given_before_confirmations_existed_go_to_the_archive():
     init_db()                                                         # the upgrade adds the column and archives what was already given
     with db() as conn:
         assert conn.execute("SELECT received_at FROM poster_requests").fetchone()[0] == "2025-01-01 10:00:00"
-        assert pr.notifications_for(conn, 1) == {"ready": [], "confirm": []}
+        assert only_ready_and_confirm(pr.notifications_for(conn, 1)) == {"ready": [], "confirm": []}
+
+
+# ---- reserving copies for people who asked by name ----
+def test_only_as_many_people_as_copies_are_guaranteed_then_specific_designs_are_assigned_first():
+    waiting = [{"id": 1, "created_at": "1", "variant_id": None},
+               {"id": 2, "created_at": "2", "variant_id": 10},
+               {"id": 3, "created_at": "3", "variant_id": 11}]
+    ranked = pr.rank(waiting, {10: 1, 11: 1})
+    assert [r["gets"] for r in ranked] == [True, True, False]        # two copies: the third person is past the point and Short
+    assert [r["gets_variant_id"] for r in ranked] == [11, 10, None]  # the specific design is kept; the any-design person gets what is left
+    assert ranked[0]["open_designs"] == [11] and ranked[1]["open_designs"] == [10] and ranked[2]["open_designs"] == []
+
+
+def test_any_design_dropdown_lists_only_designs_with_copies_left_after_specifics():
+    waiting = [{"id": 1, "created_at": "1", "variant_id": None},
+               {"id": 2, "created_at": "2", "variant_id": 10},
+               {"id": 3, "created_at": "3", "variant_id": 10}]
+    ranked = pr.rank(waiting, {10: 2, 11: 1, 12: 1})                 # four copies, everyone is guaranteed one
+    assert ranked[0]["open_designs"] == [11, 12]
+    assert all(r["gets"] for r in ranked)
+
+
+def test_a_person_inside_the_guaranteed_group_whose_design_ran_out_can_swap_or_cancel():
+    # two copies each of A (1) and B (2): V wants A, W any, X wants A, Y wants A, Z wants B
+    line = [{"id": 1, "created_at": "1", "variant_id": 1}, {"id": 2, "created_at": "2", "variant_id": None},
+            {"id": 3, "created_at": "3", "variant_id": 1}, {"id": 4, "created_at": "4", "variant_id": 1},
+            {"id": 5, "created_at": "5", "variant_id": 2}]
+    ranked = pr.rank(line, {1: 2, 2: 2})
+    got = {r["id"]: (r["gets"], r["gets_variant_id"]) for r in ranked}
+    assert got == {1: (True, 1), 2: (True, 2), 3: (True, 1), 4: (False, None), 5: (False, None)}
+    y, z = ranked[3], ranked[4]
+    assert y["design_gone"] and y["swap_designs"] == [2]            # inside the group: may change to B or cancel
+    assert not z.get("design_gone")                                   # past the guaranteed count: plain Short
+    # Y changes to B: stock is used up and Z gets nothing
+    line[3]["variant_id"] = 2
+    changed = {r["id"]: r["gets"] for r in pr.rank(line, {1: 2, 2: 2})}
+    assert changed == {1: True, 2: True, 3: True, 4: True, 5: False}
+    # Y cancels: Z moves inside the group and gets B
+    cancelled = {r["id"]: (r["gets"], r["gets_variant_id"]) for r in pr.rank([e for e in line if e["id"] != 4], {1: 2, 2: 2})}
+    assert cancelled == {1: (True, 1), 2: (True, 2), 3: (True, 1), 5: (True, 2)}
+
+
+def test_a_person_can_switch_only_to_a_design_with_more_copies_than_requests():
+    with fresh_db() as conn:
+        pr.add_request(conn, 1, 1, "one_sheet", 1)                                # Ann asks for design 1
+        mover = pr.add_request(conn, 1, 2, "one_sheet")
+        copies = conn.execute("SELECT copies FROM poster_variants WHERE id = 1").fetchone()["copies"]
+        conn.execute("UPDATE poster_variants SET copies = 1 WHERE id = 1")       # one copy, already asked for once
+        expect_error(lambda: pr.set_design(conn, mover, 1), "more copies than people")
+        conn.execute("UPDATE poster_variants SET copies = 2 WHERE id = 1")       # now two copies for one request
+        pr.set_design(conn, mover, 1)
+        pr.set_design(conn, mover, None)                                          # Any design is always fine
+
+
+def test_cancelled_request_keeps_its_place_only_if_asked_again_within_thirty_minutes():
+    with fresh_db() as conn:
+        first = pr.add_request(conn, 1, 1, "one_sheet", None, "2026-01-01 09:00:00")
+        pr.add_request(conn, 1, 2, "one_sheet", None, "2026-01-01 10:00:00")
+        pr.cancel(conn, first)
+        again = pr.add_request(conn, 1, 1, "one_sheet")
+        assert conn.execute("SELECT created_at FROM poster_requests WHERE id = ?", (again,)).fetchone()["created_at"] == "2026-01-01 09:00:00"
+        assert [r["display_name"] for r in pr.queues_for(conn, 1)[(1, "one_sheet")]["waiting"]] == ["Ann", "Bo"]
+        pr.cancel(conn, again)
+        conn.execute("UPDATE poster_requests SET resolved_at = datetime('now', '-31 minutes') WHERE status = 'cancelled'")
+        late = pr.add_request(conn, 1, 1, "one_sheet")
+        assert conn.execute("SELECT created_at FROM poster_requests WHERE id = ?", (late,)).fetchone()["created_at"] > "2026-01-02"
+
+
+def test_a_request_closed_by_management_does_not_keep_its_place():
+    with fresh_db() as conn:
+        first = pr.add_request(conn, 1, 1, "one_sheet", None, "2026-01-01 09:00:00")
+        pr.close_no_stock(conn, first)
+        again = pr.add_request(conn, 1, 1, "one_sheet")
+        assert conn.execute("SELECT created_at FROM poster_requests WHERE id = ?", (again,)).fetchone()["created_at"] > "2026-01-02"
+
+
+def test_busy_notice_for_a_design_chosen_more_times_than_it_has_copies():
+    with fresh_db() as conn:
+        movie = dict(conn.execute("SELECT * FROM movies WHERE id = 1").fetchone())
+        conn.execute("UPDATE poster_variants SET copies = 1 WHERE id = 1")
+        pr.add_request(conn, 1, 1, "one_sheet", 1)
+        assert pr.request_notice(conn, movie, "one_sheet", variant_id=1) is None
+        pr.add_request(conn, 1, 2, "one_sheet", 1)
+        assert pr.request_notice(conn, movie, "one_sheet", variant_id=1) == pr.NOTICE_BUSY

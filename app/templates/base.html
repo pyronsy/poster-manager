@@ -16,6 +16,7 @@
   <label for="menu-toggle" class="menu-button">Menu</label>
   <nav id="menu">
     <a href="/">Inventory</a>
+    {% if user.is_manager %}<a href="/archive">Archive</a>{% endif %}
     {% if user.is_manager %}<a href="/layout">Layout</a>{% endif %}
     <a href="/requests">Request a Poster</a>
     {% if user.is_manager %}<a href="/requests/active">Active requests</a>{% endif %}

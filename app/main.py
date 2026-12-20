@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import cases, config, images, layouts, mailer, poster_requests, storage, tmdb, vision
+from . import archive, cases, config, images, layouts, mailer, poster_requests, storage, tmdb, vision
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -85,7 +85,7 @@ def render(request: Request, name: str, user=None, status_code: int = 200, **con
     if user is not None:
         with db() as conn:
             waiting = poster_requests.notifications_for(conn, user["id"])
-        context["notification_count"] = len(waiting["ready"]) + len(waiting["confirm"])
+        context["notification_count"] = len(waiting["ready"]) + len(waiting["confirm"]) + len(waiting["closed"]) + len(waiting["swap"])
         context["notification_confirm"] = len(waiting["confirm"])           # posters given to the person that they haven't accepted
     return templates.TemplateResponse(request, name, context, status_code=status_code)
 
@@ -210,9 +210,11 @@ PENDING = f"Your account is waiting for a manager or admin to verify it. Unverif
 
 
 def refresh_pull_dates() -> None:
-    """Titles that have opened and left the locked layouts get their pull date set automatically."""
+    """Titles that have opened and left the locked layouts get their pull date set automatically,
+    then pulled titles with nothing left to do are moved to the archive."""
     with db() as conn:
         layouts.auto_pull_dates(conn)
+        archive.sweep(conn)
 
 
 def purge_unverified() -> int:
@@ -582,7 +584,8 @@ def inventory(request: Request, user=Depends(require_user)):
     with db() as conn:
         rows = conn.execute(
             """SELECT m.*, COALESCE(SUM(v.copies), 0) AS total
-               FROM movies m LEFT JOIN poster_variants v ON v.movie_id = m.id GROUP BY m.id"""
+               FROM movies m LEFT JOIN poster_variants v ON v.movie_id = m.id
+               WHERE m.archived_at IS NULL GROUP BY m.id"""
         ).fetchall()
         shown = {}                      # the picture for each movie: its first design that is in stock (one-sheets first)
         for v in conn.execute("""SELECT movie_id, image_file, image_url FROM poster_variants WHERE copies > 0
@@ -601,6 +604,34 @@ def inventory(request: Request, user=Depends(require_user)):
     stocked = [m for m in movies if m not in awaiting]
     return render(request, "inventory.html", user, stocked=stocked, awaiting=awaiting,
                   tmdb_ready=tmdb.configured())
+
+
+@app.get("/archive")
+def archive_page(request: Request, user=Depends(require_manager)):
+    refresh_pull_dates()
+    with db() as conn:
+        movies = archive.archived(conn)
+    for movie in movies:
+        movie["status_label"] = LABELS[run_status(movie["release_date"], movie["pull_date"])]
+    return render(request, "archive.html", user, movies=movies)
+
+
+@app.post("/movies/{movie_id}/archive")
+def archive_movie(request: Request, movie_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        movie = get_movie(conn, movie_id)
+        archive.archive(conn, user, movie)
+    flash(request, f"{movie['title']} moved to the archive.")
+    return go("/archive")
+
+
+@app.post("/movies/{movie_id}/restore")
+def restore_movie(request: Request, movie_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        movie = get_movie(conn, movie_id)
+        archive.restore(conn, user, movie)
+    flash(request, f"{movie['title']} is back in the inventory. It stays there until someone archives it again.")
+    return go(f"/movies/{movie_id}")
 
 
 @app.get("/movies/add")
@@ -665,11 +696,11 @@ def add_movie(request: Request, title: str = Form(...), release_date: str = Form
     tid = int(tmdb_id) if tmdb_id.strip().isdigit() else None
     with db() as conn:
         if tid:
-            existing = conn.execute("SELECT id FROM movies WHERE tmdb_id = ?", (tid,)).fetchone()
+            existing = conn.execute("SELECT id, archived_at FROM movies WHERE tmdb_id = ?", (tid,)).fetchone()
             if existing:
                 if photo_image:                      # the same poster photographed again: count it, don't duplicate the design
                     return add_photo_design(request, user, existing["id"], photo_image, copies, title, new_movie=False)
-                flash(request, f"{title} is already in the inventory.")
+                flash(request, f"{title} is already in the " + ("archive. Bring it back from its page if you need it." if existing["archived_at"] and user["is_manager"] else "inventory."))
                 return go(f"/movies/{existing['id']}")
         cur = conn.execute(
             "INSERT INTO movies (tmdb_id, title, release_date, popularity, poster_path) VALUES (?, ?, ?, ?, ?)",
@@ -1248,7 +1279,8 @@ def requests_page(request: Request, user=Depends(require_user)):
             if entry["user_id"] == user["id"]:
                 mine.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
                              "design_name": design_names.get(entry["variant_id"]), "status": "waiting",
-                             "designs": [v for v in all_designs if v["movie_id"] == movie_id and v["kind"] == kind],
+                             "designs": [v for v in all_designs if v["movie_id"] == movie_id and v["kind"] == kind
+                                         and ((v["id"] == entry["variant_id"] and not entry.get("design_gone")) or v["id"] in entry["change_to"])],
                              "order": (STATUS_ORDER.index(status), movie["title"].lower())})
         for entry in queue["given"]:
             if entry["user_id"] == user["id"] and not entry["received_at"]:      # confirmed ones live in the archive
@@ -1304,11 +1336,13 @@ def active_requests(request: Request, user=Depends(require_manager)):
             continue
         designs = [v for v in variants if v["movie_id"] == movie_id and v["kind"] == kind]
         names = {v["id"]: v["name"] for v in designs}
+        voidable = not poster_requests.ever_stocked(conn, movie_id, kind)
         for entry in queue["waiting"]:
-            rows.append({**entry, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
-                         "design_name": names.get(entry["variant_id"]), "designs": designs,
+            rows.append({**entry, "voidable": voidable, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
+                         "design_name": names.get(entry["variant_id"]),
+                         "designs": [v for v in designs if (v["id"] == entry["variant_id"] and not entry.get("design_gone")) or v["id"] in entry["change_to"]],
                          "give_block": poster_requests.give_block(movie["pull_date"]),
-                         "options": [v for v in designs if v["copies"] > 0],
+                         "options": [v for v in designs if v["copies"] > 0 and v["id"] in entry["open_designs"]],
                          "pick": entry["gets_variant_id"] or entry["variant_id"]})
     rows.sort(key=lambda r: (r["title"].lower(), r["kind"], r["position"]))
     with db() as conn:
@@ -1414,8 +1448,10 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
             person = conn.execute("SELECT username, display_name FROM users WHERE id = ? AND active = 1 AND verified = 1", (target_id,)).fetchone()
             if person is None:
                 raise poster_requests.RequestError("That person isn't an active crew member.")
+            kept = made_at is None and poster_requests.kept_place(conn, movie_id, target_id, kind) is not None
             poster_requests.add_request(conn, movie_id, target_id, kind, design_id, made_at)
             design = conn.execute("SELECT name FROM poster_variants WHERE id = ?", (design_id,)).fetchone() if design_id else None
+            notice = poster_requests.request_notice(conn, movie, kind, variant_id=design_id)
             design_note = f", {design['name']}" if design else ", any design"
             log(conn, user, "request_poster", f"{person['username']}: {movie['title']} ({poster_requests.LABELS[kind]}{design_note})"
                 + (f", dated {made_at} UTC" if made_at else ""))
@@ -1424,7 +1460,10 @@ def create_request(request: Request, movie_id: int = Form(...), kind: str = Form
         return go(destination)
     flash(request, f"Requested the {poster_requests.LABELS[kind].lower()} poster ({design['name'] if design else 'any design'}) "
                    f"for {movie['title']}" + ("." if target_id == user["id"] else f" for {person['display_name']}.")
-          + (f" Dated {local_label(made_at)}, so it holds that place in line." if made_at else ""))
+          + (f" Dated {local_label(made_at)}, so it holds that place in line." if made_at else "")
+          + (f" {'Their' if target_id != user['id'] else 'Your'} earlier place in line was kept because the request was cancelled less than "
+             f"{poster_requests.KEEP_PLACE_MINUTES} minutes ago." if kept else "")
+          + (f" {notice}" if notice else ""))
     return go("/requests")                 # a submitted request returns to the main Request a Poster page
 
 
@@ -1535,6 +1574,44 @@ def cancel_request(request: Request, request_id: int, user=Depends(require_user)
             flash(request, str(err), "error")
             return go(destination)
     flash(request, "Request cancelled.")
+    return go(destination)
+
+
+@app.post("/requests/{request_id}/no-stock")
+def no_stock_request(request: Request, request_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        destination = request_destination(request)
+        try:
+            row = poster_requests.close_no_stock(conn, request_id)
+            log(conn, user, "close_no_stock", f"{row['display_name']}: {row['title']} ({poster_requests.LABELS[row['kind']]})")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(destination)
+    flash(request, f"Closed. {row['display_name']} will see a message in their notifications.")
+    return go(destination)
+
+
+@app.post("/notifications/{request_id}/dismiss")
+def dismiss_notification(request: Request, request_id: int, user=Depends(require_user)):
+    try:
+        with db() as conn:
+            poster_requests.dismiss_closed(conn, request_id, user["id"])
+    except poster_requests.RequestError as err:
+        flash(request, str(err), "error")
+    return go("/notifications")
+
+
+@app.post("/requests/{request_id}/void")
+def void_request(request: Request, request_id: int, user=Depends(require_manager)):
+    with db() as conn:
+        destination = request_destination(request)
+        try:
+            row = poster_requests.void(conn, request_id)
+            log(conn, user, "void_request", f"{row['display_name']}: {row['title']} ({poster_requests.LABELS[row['kind']]}), never in inventory")
+        except poster_requests.RequestError as err:
+            flash(request, str(err), "error")
+            return go(destination)
+    flash(request, "Request voided.")
     return go(destination)
 
 
