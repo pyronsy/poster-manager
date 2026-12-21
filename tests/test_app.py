@@ -1771,3 +1771,31 @@ def test_only_managers_can_fix_title_links(manager):
     sign_in_as_crew(manager, "sam")
     assert manager.get("/requests/fix-title?kind=movie&id=1").status_code == 403
     assert manager.post("/requests/fix-title", data={"kind": "movie", "id": "1", "tmdb_id": "1", "title": "x"}).status_code == 403
+
+
+def test_a_title_not_in_inventory_can_be_connected_to_one_that_is(manager, monkeypatch):
+    movie_id = stocked_movie(manager, "The Big Movie")
+    other = stocked_movie(manager, "Unrelated Film")
+    fake_tmdb(monkeypatch, [])
+    make_crew(manager, "sam", "Sam")
+    make_crew(manager, "ann", "Ann")
+    ids = crew_ids(manager)
+    for who, day in (("Ann", "2024-02-03"), ("Sam", "2024-02-02")):
+        manager.post("/requests/title", data={"title": "Big Moive", "kind": "one_sheet", "for_user": ids[who], "request_date": day, "request_clock": "10:00"})
+    with db() as conn:
+        tid = conn.execute("SELECT id FROM title_requests ORDER BY id LIMIT 1").fetchone()["id"]
+    page = manager.get(f"/requests/fix-title?kind=title&id={tid}").text
+    assert "already in inventory" in page and "The Big Movie" in page and "Unrelated Film" in page
+    only = manager.get(f"/requests/fix-title?kind=title&id={tid}&inv=big").text
+    assert "The Big Movie" in only and "Unrelated Film" not in only
+    done = manager.post("/requests/fix-title/inventory", data={"id": str(tid), "movie_id": str(movie_id)})
+    assert "Connected 2 requests to The Big Movie" in manager.get(done.headers["location"]).text
+    with db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM title_requests").fetchone()[0] == 0
+        line = [(r["user_id"], r["created_at"][:10]) for r in conn.execute("SELECT user_id, created_at FROM poster_requests WHERE movie_id = ? ORDER BY created_at", (movie_id,))]
+        assert conn.execute("SELECT COUNT(*) FROM poster_requests WHERE movie_id = ?", (other,)).fetchone()[0] == 0
+    assert line == [(int(ids["Sam"]), "2024-02-02"), (int(ids["Ann"]), "2024-02-03")]           # original times, original order
+    assert "Big Moive" not in manager.get("/requests/active").text
+    assert manager.get(f"/requests/fix-title?kind=movie&id={movie_id}").status_code in (200, 303)
+    sign_in_as_crew(manager, "bob")
+    assert manager.post("/requests/fix-title/inventory", data={"id": "1", "movie_id": "1"}).status_code == 403

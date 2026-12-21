@@ -31,4 +31,26 @@
   {% endif %}
 </form>
 {% endfor %}
+
+{% if not kind_is_movie %}
+<h2>Or choose a title already in inventory</h2>
+<p class="muted">Use this when the title is in inventory under a slightly different name. The requests are connected to it (any design), and each keeps its original time and place in line.</p>
+<form method="get" action="/requests/fix-title" class="search">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <input type="hidden" name="id" value="{{ item.id }}">
+  <input type="hidden" name="q" value="{{ q }}">
+  <label>Filter inventory <input name="inv" value="{{ inv }}"></label>
+  <button>Filter</button>
+</form>
+{% if not inventory %}<p class="empty">No inventory titles match{% if inv %} “{{ inv }}”{% endif %}.</p>{% endif %}
+{% for m in inventory %}
+<form method="post" action="/requests/fix-title/inventory" class="result">
+  <input type="hidden" name="id" value="{{ item.id }}">
+  <input type="hidden" name="movie_id" value="{{ m.id }}">
+  {% if m.poster_path %}<img src="https://image.tmdb.org/t/p/w92{{ m.poster_path }}" alt="">{% else %}<div class="noposter small" aria-hidden="true"></div>{% endif %}
+  <div><strong>{{ m.title }}</strong><br><span class="muted">{{ m.release_date or 'No release date' }}{% if m.archived_at %}, in the archive{% endif %}</span></div>
+  <button class="primary">Connect to this title</button>
+</form>
+{% endfor %}
+{% endif %}
 {% endblock %}

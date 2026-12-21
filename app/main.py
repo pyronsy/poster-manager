@@ -1621,7 +1621,7 @@ def create_title_request(request: Request, title: str = Form(""), kind: str = Fo
 
 
 @app.get("/requests/fix-title")
-def fix_title_page(request: Request, kind: str = "", id: int = 0, q: str = "", user=Depends(require_manager)):
+def fix_title_page(request: Request, kind: str = "", id: int = 0, q: str = "", inv: str = "", user=Depends(require_manager)):
     """Search TMDB again for the right page for a title that isn't linked to one."""
     with db() as conn:
         if kind == "movie":
@@ -1637,13 +1637,35 @@ def fix_title_page(request: Request, kind: str = "", id: int = 0, q: str = "", u
             flash(request, f"{row['title']} is already linked to a TMDB page.")
             return go("/requests/active")
         taken = {r["tmdb_id"]: r["title"] for r in conn.execute("SELECT title, tmdb_id FROM movies WHERE tmdb_id IS NOT NULL")}
+        inventory = []
+        if kind == "title":              # a title not in inventory can be connected to one that already is
+            like = f"%{inv.strip()}%"
+            inventory = [dict(r) for r in conn.execute(
+                "SELECT id, title, release_date, poster_path, archived_at FROM movies WHERE title LIKE ? COLLATE NOCASE "
+                "ORDER BY archived_at IS NOT NULL, title COLLATE NOCASE LIMIT 60", (like,))]
     query = q.strip() or row["title"]
     results, error = [], None
     try:
         results = tmdb.search_movies(query)
     except tmdb.TMDBError as err:
         error = str(err)
-    return render(request, "fix_title.html", user, kind=kind, item=row, q=query, results=results, error=error, taken=taken, kind_is_movie=(kind == "movie"))
+    return render(request, "fix_title.html", user, kind=kind, item=row, q=query, results=results, error=error, taken=taken, kind_is_movie=(kind == "movie"),
+                  inventory=inventory, inv=inv)
+
+
+@app.post("/requests/fix-title/inventory")
+def fix_title_inventory(request: Request, id: int = Form(0), movie_id: int = Form(0), user=Depends(require_manager)):
+    """Connect requests for a title that isn't in inventory to a title that already is."""
+    try:
+        with db() as conn:
+            row = poster_requests.get_title_request(conn, id)
+            count, movie_title = poster_requests.connect_title_to_movie(conn, id, movie_id)
+            log(conn, user, "fix_title_link", f"{row['title']}: {count} request(s) connected to {movie_title} in the inventory")
+    except poster_requests.RequestError as err:
+        flash(request, str(err), "error")
+        return go("/requests/active")
+    flash(request, f"Connected {count} request{'s' if count != 1 else ''} to {movie_title}. Each keeps its original time and place in line.")
+    return go("/requests/active")
 
 
 @app.post("/requests/fix-title")

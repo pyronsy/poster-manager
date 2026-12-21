@@ -129,7 +129,7 @@ Everyone has a **Design** link at the top right (next to their name) for their o
 
 ## Fix title link
 
-On **Active requests** (managers), a title with no TMDB link shows **Fix title link**. It searches TMDB again and links the right page. For a title in inventory, nothing about the requests changes. For a title not in inventory, every waiting request typed in with that title is linked, each keeping its original date and place in line, and if the page is already in inventory they become normal requests there at their original times.
+On **Active requests** (managers), a title with no TMDB link shows **Fix title link**. It searches TMDB again and links the right page. For a title in inventory, nothing about the requests changes. For a title not in inventory, every waiting request typed in with that title is linked, each keeping its original date and place in line, and if the page is already in inventory they become normal requests there at their original times. A title not in inventory can also be connected to a title that is, by choosing it from the inventory list on the same page (useful when the spelling differs); the requests keep their original times and place in line.
 
 ## Notifications and confirming receipt
 

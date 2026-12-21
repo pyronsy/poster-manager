@@ -408,6 +408,34 @@ def link_title_requests(conn, request_id: int, tmdb_id: int, title: str, release
     return len(ids), (movie["id"] if movie else None)
 
 
+def connect_title_to_movie(conn, request_id: int, movie_id: int):
+    """The title wasn't spelled the way the inventory has it: connect the waiting requests for it to a title that is already in the
+    inventory (any design). Like link_title_requests, every waiting hand-typed request with the same title is connected, and each
+    keeps its original time in line. Returns (requests connected, the movie's title)."""
+    row = get_title_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    movie = conn.execute("SELECT id, title FROM movies WHERE id = ?", (movie_id,)).fetchone()
+    if movie is None:
+        raise RequestError("That movie is not in the inventory.")
+    rows = conn.execute(
+        """SELECT t.* FROM title_requests t JOIN users u ON u.id = t.user_id
+           WHERE t.status = 'waiting' AND u.active = 1 AND t.tmdb_id IS NULL AND t.title = ? COLLATE NOCASE
+           ORDER BY t.created_at, t.id""", (row["title"],)).fetchall()
+    if not any(r["id"] == request_id for r in rows):          # a request typed with a TMDB link, or by someone who is inactive
+        rows = [row]
+    connected = 0
+    for r in rows:
+        taken = conn.execute("SELECT 1 FROM poster_requests WHERE movie_id = ? AND user_id = ? AND kind = ? AND status IN ('waiting', 'given')",
+                             (movie["id"], r["user_id"], r["kind"])).fetchone()
+        if not taken:
+            conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, variant_id, created_at) VALUES (?, ?, ?, NULL, ?)",
+                         (movie["id"], r["user_id"], r["kind"], r["created_at"]))
+            connected += 1
+        conn.execute("DELETE FROM title_requests WHERE id = ?", (r["id"],))
+    return connected, movie["title"]
+
+
 def link_movie(conn, movie_id: int, tmdb_id: int, release_date="", poster_path="", popularity=0.0) -> None:
     """Fix the TMDB link of a movie that is in the inventory. Its requests, and everyone's place in line, are untouched.
     Details the movie is missing (opening date, poster) are filled in from TMDB; ones it has are kept."""
