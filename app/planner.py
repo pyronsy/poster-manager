@@ -9,7 +9,9 @@ How it decides
 4. Inside cases are ranked by their staff star rating (the average, 1 to 5). The most anticipated
    title goes in the highest-rated case, the second in the second-highest, and so on.
    Pairing two sorted lists like this gives the best total of (case weight x title score).
-5. A title only takes a case if it has a copy left in a variant that is in the case rotation,
+5. Only released titles (showing or leaving soon) go in outdoor cases or in inside cases rated exactly 5.0 stars (`TOP_STARS`).
+   Coming-soon titles only go in inside cases rated below that.
+6. A title only takes a case if it has a copy left in a variant that is in the case rotation,
    and no title takes more than `max_cases_per_title` cases in one area.
 """
 from . import config
@@ -18,6 +20,7 @@ from .status import parse_date, run_status
 PLAYING = ("showing", "leaving_soon")
 COMING = ("upcoming", "later")
 
+TOP_STARS = 5              # inside cases with exactly this rating only show titles that have already opened
 UNKNOWN_DAYS_OUT = 90      # how far away to assume a movie is when it has no opening date
 # The other numbers (how fast anticipation fades, cases per title, stars for unrated cases)
 # are settings, kept in config.json and editable on the Settings page.
@@ -48,11 +51,11 @@ def _best_variant(movie, stock):
     return best
 
 
-def _fill(ordered_case_ids, tiers, stock, assignment):
+def _fill(ordered_case_ids, tiers, stock, assignment, taken=None):
     """Give the best case to the best title, then the next, going around again for second cases."""
     free = [case_id for case_id in ordered_case_ids if case_id not in assignment]
     limit = config.get("max_cases_per_title")
-    taken = {}
+    taken = {} if taken is None else taken
     for tier in tiers:
         progress = True
         while free and progress:
@@ -94,8 +97,12 @@ def suggest(cases, movies, today) -> dict:
     # `stock` only holds in-rotation variants, so out-of-rotation posters are never picked
     outdoor = sorted((c for c in cases if c["area"] == "outdoor"), key=lambda c: c["position"])
     inside = sorted((c for c in cases if c["area"] == "inside"), key=lambda c: (-c["weight"], c["position"]))
+    top = [c["id"] for c in inside if c["weight"] == TOP_STARS]       # 5-star cases: released titles only
+    rest = [c["id"] for c in inside if c["weight"] != TOP_STARS]
 
     assignment = {}
     _fill([c["id"] for c in outdoor], [playing], stock, assignment)
-    _fill([c["id"] for c in inside], [coming, playing], stock, assignment)
+    inside_taken = {}                                                # one limit per title across all inside cases
+    _fill(top, [playing], stock, assignment, inside_taken)
+    _fill(rest, [coming, playing], stock, assignment, inside_taken)
     return assignment

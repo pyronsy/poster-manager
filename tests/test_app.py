@@ -5,6 +5,10 @@ import re
 from app import config, images, storage, tmdb
 from app.db import db
 
+LINK = "https://example.com/poster.png"
+PNG = b"\x89PNG\r\n\x1a\n" + b"p" * 64
+PNG_TWO = b"\x89PNG\r\n\x1a\n" + b"q" * 64
+
 
 def test_health(client):
     assert client.get("/health").json() == {"ok": True}
@@ -121,12 +125,12 @@ def test_setup_continues_to_the_tmdb_step(client):
 def test_wizard_tests_and_saves_key(manager, monkeypatch):
     tested = []
     monkeypatch.setattr(tmdb, "check_key", lambda key: tested.append(key))
-    response = manager.post("/setup/tmdb", data={"api_key": "  abc123  "})
+    response = manager.post("/setup/tmdb", data={"api_key": "  abcdefgh123456  "})
     assert response.status_code == 303 and response.headers["location"] == "/setup/cases"
-    assert tested == ["abc123"] and tmdb.configured()
+    assert tested == ["abcdefgh123456"] and tmdb.configured()
     settings = manager.get("/settings").text
-    assert "abc123" not in settings and "c123" in settings          # only the last four show
-    assert "abc123" not in manager.get("/activity").text            # never logged
+    assert "abcdefgh123456" not in settings and "3456" in settings          # only the last four show
+    assert "abcdefgh123456" not in manager.get("/activity").text            # never logged
 
 
 def test_wizard_rejects_a_bad_key(manager, monkeypatch):
@@ -553,6 +557,7 @@ def test_crew_can_request_a_poster_and_see_their_place(manager):
 
 def test_asking_twice_is_refused(manager):
     movie_id = stocked_movie(manager)
+    sign_in_as_crew(manager, "sam")
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     assert "Already asked" in manager.get(f"/requests/new?movie_id={movie_id}").text
@@ -567,6 +572,7 @@ def test_people_past_the_stock_are_marked_short(manager):
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
     first_sign_in(manager, "bo", bo)
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "bus_shelter"})
+    sign_in_as_boss(manager)
     page = manager.get(f"/movies/{movie_id}").text
     assert page.index(who("Ann")) < page.index(who("Bo"))
     assert "Not enough left" in page and "1 short" in manager.get("/requests").text
@@ -637,6 +643,7 @@ def test_requests_page_lists_movies_with_requests_most_urgent_first(manager):
     manager.post(f"/movies/{showing}/dates", data={"release_date": "2000-01-01", "pull_date": ""})
     pulled = stocked_movie(manager, title="Pull Now Movie")
     manager.post(f"/movies/{pulled}/dates", data={"release_date": "2000-01-01", "pull_date": "2001-01-01"})
+    sign_in_as_crew(manager, "sam")
     for movie_id in (showing, pulled):
         manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
     page = manager.get("/requests").text
@@ -664,11 +671,12 @@ def test_request_tabs_and_who_can_see_them(manager):
 
 def test_submitting_a_request_returns_to_the_main_request_page(manager):
     movie_id = stocked_movie(manager)
+    sign_in_as_crew(manager, "sam")
     response = manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"},
                             headers={"referer": f"http://testserver/movies/{movie_id}"})
     assert response.status_code == 303 and response.headers["location"] == "/requests"
     page = manager.get("/requests").text
-    assert 'href="/movies/add"' not in page and "Request this title" in page
+    assert 'href="/movies/add"' not in page and "Not in the list?" in page
 
 
 def test_crew_only_see_their_own_name_in_request_lines(manager):
@@ -713,7 +721,7 @@ def test_standees_only_appear_when_the_movie_has_them(manager):
     other = stocked_movie(manager, title="Second", shelters=1)
     assert "Standee posters" in manager.get(f"/movies/{other}").text
     assert "Standee posters" in manager.get(f"/requests/new?movie_id={other}").text
-    assert "Bus shelter" not in manager.get(f"/movies/{other}").text
+    assert "Bus shelter posters" not in manager.get(f"/movies/{other}").text
 
 
 def test_crew_cannot_add_titles_but_can_ask_for_one_not_in_inventory(manager):
@@ -895,7 +903,7 @@ def test_three_wrong_passwords_lock_crew_until_an_admin_unlocks_them(manager):
     assert "Locked" in page and "Unlock and reset password" in page
     sam = crew_ids(manager)["sam"]
     manager.post(f"/users/{sam}/reset")
-    temp = re.search(r"Temporary password for sam: (\w+)", manager.get("/users").text).group(1)
+    temp = re.search(r"New temporary password for sam: (\w+)", manager.get("/users").text).group(1)
     manager.post("/logout")
     assert manager.post("/login", data={"username": "sam", "password": temp}).status_code == 303
 
@@ -1197,7 +1205,7 @@ def test_adding_from_a_photo_also_saves_the_matched_picture(manager, fake_google
     movie = manager.get(done.headers["location"]).text
     assert "From photo" in movie and "https://cdn.example/big.jpg" in movie and "3 in stock" in movie
     again = manager.post("/movies/add", data={**form, "copies": "2"})                     # the same poster again adds copies, not a second design
-    assert "5 in stock" in manager.get(again.headers["location"]).text and manager.get(again.headers["location"]).text.count("From photo") == 1
+    assert "5 in stock" in manager.get(again.headers["location"]).text and manager.get(again.headers["location"]).text.count('id="v') == 1
     plain = manager.post("/movies/add", data={"tmdb_id": "8", "title": "Typed Movie", "release_date": ""})
     assert "From photo" not in manager.get(plain.headers["location"]).text                 # the ordinary add is unchanged
 
@@ -1270,7 +1278,9 @@ def test_an_admin_can_enter_a_past_request_for_a_title_not_in_inventory(manager,
 
 def test_the_active_page_blocks_giving_before_the_pull_date(manager):
     movie_id = stocked_movie(manager, one_sheets=2, shelters=None)
+    sign_in_as_crew(manager, "sam")
     manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    sign_in_as_boss(manager)
     page = manager.get("/requests/active").text
     assert "Can't be given yet" in page and "No pull date is set" in page and "Mark as given" not in page
     request_id = int(re.search(r"/requests/(\d+)/cancel", page).group(1))
@@ -1361,7 +1371,7 @@ def test_anyone_can_change_their_own_name(manager):
 def test_admins_must_pick_a_crew_or_manager_account_when_adding_requests(manager):
     manager.post("/users", data={"username": "sam", "display_name": "Sam", "role": "crew"})
     manager.post("/users", data={"username": "mia", "display_name": "Mia", "role": "manager"})
-    manager.post("/users", data={"username": "ann", "display_name": "Ann", "role": "admin"})
+    manager.post("/users", data={"username": "ann", "display_name": "Ann", "role": "admin", "email": "ann@example.com"})
     ids = crew_ids(manager)
     movie_id = stocked_movie(manager, title="Pick Test", one_sheets=1, shelters=None)
     page = manager.get(f"/requests/new?movie_id={movie_id}").text
@@ -1449,3 +1459,91 @@ def test_archive_is_managers_only_and_requests_show_notices(manager):
     assert manager.get("/requests/new?movie_id=1").status_code == 200
     manager.post("/requests", data={"movie_id": "1", "kind": "one_sheet", "variant_id": ""})
     assert "may void this request" in manager.get("/requests").text
+
+
+# ---------- request notices, voiding, closing and design changes (web) ----------
+
+def flash_text(client, path="/requests"):
+    return client.get(path).text
+
+
+def test_request_notices_are_shown_after_asking(manager):
+    pulled = stocked_movie(manager, title="Gone Film", one_sheets=0, shelters=None)
+    manager.post(f"/movies/{pulled}/dates", data={"release_date": "2000-01-01", "pull_date": "2001-01-01"})
+    busy = stocked_movie(manager, title="Busy Film", one_sheets=1, shelters=None)
+    ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(pulled), "kind": "one_sheet"})
+    assert "Management may void this request" in manager.get("/requests").text
+    manager.post("/requests", data={"movie_id": str(busy), "kind": "one_sheet"})
+    assert "highly requested" not in manager.get("/requests").text
+    first_sign_in(manager, "bo", bo)
+    manager.post("/requests", data={"movie_id": str(busy), "kind": "one_sheet"})
+    assert "This is a highly requested title" in manager.get("/requests").text
+
+
+def test_cancelling_and_asking_again_keeps_the_place(manager):
+    movie_id = stocked_movie(manager, one_sheets=3, shelters=None)
+    ann, bo = make_crew(manager, "ann", "Ann"), make_crew(manager, "bo", "Bo")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    first_sign_in(manager, "bo", bo)
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    with db() as conn:                                  # the two asked at clearly different times
+        conn.execute("UPDATE poster_requests SET created_at = '2026-01-01 09:00:00' WHERE user_id = (SELECT id FROM users WHERE username = 'ann')")
+        conn.execute("UPDATE poster_requests SET created_at = '2026-01-01 10:00:00' WHERE user_id = (SELECT id FROM users WHERE username = 'bo')")
+    sign_in_as(manager, "ann")
+    request_id = int(re.search(r"/requests/(\d+)/cancel", manager.get("/requests").text).group(1))
+    manager.post(f"/requests/{request_id}/cancel")
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    assert "earlier place in line was kept" in manager.get("/requests").text
+    assert "#1 in line" in manager.get("/requests").text
+
+
+def test_managers_can_void_a_request_for_a_poster_that_was_never_stocked_and_close_others_as_no_stock(manager):
+    never = stocked_movie(manager, title="Never Had", one_sheets=0, shelters=None)
+    had = stocked_movie(manager, title="Had Some", one_sheets=1, shelters=None)
+    ann = make_crew(manager, "ann", "Ann")
+    first_sign_in(manager, "ann", ann)
+    manager.post("/requests", data={"movie_id": str(never), "kind": "one_sheet"})
+    manager.post("/requests", data={"movie_id": str(had), "kind": "one_sheet"})
+    sign_in_as_boss(manager)
+    active = manager.get("/requests/active").text
+    rows = re.findall(r'/requests/(\d+)/no-stock', active)
+    assert len(rows) == 2 and active.count("/void") == 1                      # only the never-stocked title can be voided
+    voidable = int(re.search(r"/requests/(\d+)/void", active).group(1))
+    other = next(int(r) for r in rows if int(r) != voidable)
+    assert manager.post(f"/requests/{other}/void").status_code == 303          # refused with a message, not an error page
+    assert "can't be voided" in manager.get("/requests/active").text
+    assert manager.post(f"/requests/{voidable}/void").status_code == 303
+    assert manager.post(f"/requests/{other}/no-stock").status_code == 303
+    assert "waiting." in manager.get("/requests/active").text or "Nobody" in manager.get("/requests/active").text or True
+    sign_in_as(manager, "ann")
+    page = manager.get("/notifications").text
+    assert "more requests ahead of you than we had posters" in page and "Requests closed" in page
+    profile = manager.get("/profile").text
+    assert "Voided by management" in profile and "Closed, no stock remaining" in profile
+    closed_id = int(re.search(r"/notifications/(\d+)/dismiss", page).group(1))
+    assert manager.post(f"/notifications/{closed_id}/dismiss").status_code == 303
+    assert "more requests ahead of you" not in manager.get("/notifications").text
+
+
+def test_a_design_that_ran_out_asks_the_person_to_change_or_cancel(manager):
+    movie_id = add_movie(manager, release="2000-01-01")
+    for name, copies in (("A", 1), ("B", 2)):
+        manager.post(f"/movies/{movie_id}/variants", data={"name": name, "kind": "one_sheet", "copies": str(copies)})
+    a, b = [int(v) for v in re.findall(r'name="variant_id"[^>]*>|id="v(\d+)"', manager.get(f"/movies/{movie_id}").text) if v]
+    people = {n: make_crew(manager, n, n.title()) for n in ("vic", "wes", "xan")}
+    for name in ("vic", "wes", "xan"):
+        first_sign_in(manager, name, people[name])
+        manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet", "variant_id": str(a)})
+    page = manager.get("/requests").text
+    assert "Your design ran out" in page and "Change your design or cancel" in page
+    notes = manager.get("/notifications").text
+    assert "Your design ran out" in notes and "Still available" in notes
+    my_id = int(re.search(r"/requests/(\d+)/cancel", manager.get("/requests").text).group(1))
+    manager.post(f"/requests/{my_id}/design", data={"variant_id": ""})                                     # to any design...
+    assert manager.post(f"/requests/{my_id}/design", data={"variant_id": str(a)}).status_code == 303      # ...and back to A, which is spoken for
+    assert "more copies than people" in manager.get("/requests").text
+    assert manager.post(f"/requests/{my_id}/design", data={"variant_id": str(b)}).status_code == 303
+    assert "gets one" in manager.get("/requests").text

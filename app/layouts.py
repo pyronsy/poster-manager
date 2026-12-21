@@ -36,14 +36,19 @@ def _planner_movies(conn, other_kinds: bool = False) -> list:
         if v["movie_id"] not in movies:          # an archived title
             continue
         movies[v["movie_id"]]["variants"].append(dict(v))
+    if not other_kinds:
+        # A title that also has a standee, bus shelter or banner in stock is left out of the automatic suggestion.
+        extras = {r["movie_id"] for r in conn.execute(
+            "SELECT DISTINCT movie_id FROM poster_variants WHERE kind != ? AND copies > 0", (LAYOUT_KIND,))}
+        return [m for m in movies.values() if m["id"] not in extras]
     return list(movies.values())
 
 
 def suggest(conn, start: date, other_kinds: bool = False) -> int:
     """Create (or replace) the week's layout with a fresh suggestion. Returns the layout id.
 
-    Only one-sheets are suggested, unless `other_kinds` is on: then titles that only have standees or other posters in
-    inventory are suggested too (a title's one-sheet is still preferred when it has one). The choice is kept on the layout,
+    Only one-sheets are suggested, and a title that also has a standee, bus shelter or banner in stock is left out. With
+    `other_kinds` on, those titles are suggested too, as are titles that only have such posters (a one-sheet is still preferred). The choice is kept on the layout,
     so the pick lists and manual edits for that week follow it."""
     layout = find(conn, start)
     if layout and layout["locked"]:
