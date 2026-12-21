@@ -1683,3 +1683,91 @@ def test_chain_themes_and_the_live_preview(manager):
     assert '"amc"' in page and "AMC style" in page
     assert manager.get("/static/design-preview.js").status_code == 200
     assert 'id="design-css"' in manager.get("/").text
+
+
+# ---------- fix title link ----------
+
+def fake_tmdb(monkeypatch, results):
+    monkeypatch.setattr(tmdb, "search_movies", lambda q: results)
+    monkeypatch.setattr(tmdb, "get_key", lambda: "k")
+
+
+def test_fixing_a_title_link_keeps_every_request_time_and_place(manager, monkeypatch):
+    fake_tmdb(monkeypatch, [{"tmdb_id": 77, "title": "Missing Film", "release_date": "2026-05-01", "popularity": 3, "poster_path": "/p.jpg"}])
+    make_crew(manager, "sam", "Sam")
+    make_crew(manager, "ann", "Ann")
+    ids = crew_ids(manager)
+    for who, day in (("Ann", "2024-05-06"), ("Sam", "2024-05-05")):                       # typed in by hand, so no TMDB link
+        manager.post("/requests/title", data={"title": "Missng Film", "kind": "one_sheet", "for_user": ids[who],
+                                              "request_date": day, "request_clock": "12:00"})
+    page = manager.get("/requests/active").text
+    assert page.count("Fix title link") == 2
+    with db() as conn:
+        tid = conn.execute("SELECT id FROM title_requests ORDER BY id LIMIT 1").fetchone()["id"]
+    search = manager.get(f"/requests/fix-title?kind=title&id={tid}").text
+    assert "Missing Film" in search and "Use this one" in search
+    done = manager.post("/requests/fix-title", data={"kind": "title", "id": str(tid), "tmdb_id": "77", "title": "Missing Film",
+                                                    "release_date": "2026-05-01", "poster_path": "/p.jpg", "popularity": "3"})
+    assert done.status_code == 303 and "Linked 2 requests" in manager.get(done.headers["location"]).text
+    with db() as conn:
+        rows = [dict(r) for r in conn.execute("SELECT tmdb_id, title, created_at FROM title_requests ORDER BY created_at")]
+    assert [r["tmdb_id"] for r in rows] == [77, 77] and {r["title"] for r in rows} == {"Missing Film"}
+    assert [r["created_at"][:10] for r in rows] == ["2024-05-05", "2024-05-06"]             # original times kept
+    assert "Fix title link" not in manager.get("/requests/active").text
+    manager.post("/movies/add", data={"title": "Missing Film", "tmdb_id": "77", "release_date": ""})    # now they connect by TMDB id, in the same order
+    movie_id = int(re.search(r"/movies/(\d+)", manager.get("/").text).group(1))
+    with db() as conn:
+        line = [r["user_id"] for r in conn.execute("SELECT user_id FROM poster_requests WHERE movie_id = ? ORDER BY created_at", (movie_id,))]
+    assert line == [int(ids["Sam"]), int(ids["Ann"])]
+
+
+def test_fixing_a_link_to_a_title_already_in_inventory_connects_the_requests_in_place(manager, monkeypatch):
+    movie_id = stocked_movie(manager, "Big Movie")
+    with db() as conn:
+        conn.execute("UPDATE movies SET tmdb_id = 99 WHERE id = ?", (movie_id,))
+    fake_tmdb(monkeypatch, [{"tmdb_id": 99, "title": "Big Movie", "release_date": "", "popularity": 1, "poster_path": ""}])
+    make_crew(manager, "sam", "Sam")
+    sam = crew_ids(manager)["Sam"]
+    manager.post("/requests/title", data={"title": "Bigg Moovie", "kind": "one_sheet", "for_user": sam, "request_date": "2024-01-02", "request_clock": "08:00"})
+    with db() as conn:
+        tid = conn.execute("SELECT id FROM title_requests").fetchone()["id"]
+    done = manager.post("/requests/fix-title", data={"kind": "title", "id": str(tid), "tmdb_id": "99", "title": "Big Movie"})
+    assert "now normal requests" in manager.get(done.headers["location"]).text
+    with db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM title_requests").fetchone()[0] == 0
+        row = conn.execute("SELECT created_at, status FROM poster_requests WHERE movie_id = ?", (movie_id,)).fetchone()
+    assert row["created_at"][:10] == "2024-01-02"
+    assert row["status"] == "waiting"
+
+
+def test_fixing_the_link_of_a_movie_in_inventory_leaves_the_line_alone(manager, monkeypatch):
+    movie_id = stocked_movie(manager, "Handmade Movie")
+    other = stocked_movie(manager, "Other Movie")
+    with db() as conn:
+        conn.execute("UPDATE movies SET tmdb_id = 5 WHERE id = ?", (other,))
+    sign_in_as_crew(manager, "sam")
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    sign_in_as_boss(manager)
+    with db() as conn:
+        before = conn.execute("SELECT id, created_at FROM poster_requests").fetchone()
+    page = manager.get("/requests/active").text
+    assert "No TMDB link." in page and "Fix title link" in page and "Other Movie" not in page.split("No TMDB link.")[0].split("<tr>")[-1]
+    fake_tmdb(monkeypatch, [{"tmdb_id": 5, "title": "Other Movie", "release_date": "", "popularity": 1, "poster_path": ""},
+                            {"tmdb_id": 6, "title": "Handmade Movie", "release_date": "2026-06-01", "popularity": 4, "poster_path": "/h.jpg"}])
+    search = manager.get(f"/requests/fix-title?kind=movie&id={movie_id}").text
+    assert "Already linked to Other Movie" in search
+    bad = manager.post("/requests/fix-title", data={"kind": "movie", "id": str(movie_id), "tmdb_id": "5", "title": "Other Movie"})
+    assert "already linked" in manager.get(bad.headers["location"]).text
+    manager.post("/requests/fix-title", data={"kind": "movie", "id": str(movie_id), "tmdb_id": "6", "title": "Handmade Movie",
+                                              "release_date": "2026-06-01", "poster_path": "/h.jpg", "popularity": "4"})
+    with db() as conn:
+        movie = conn.execute("SELECT tmdb_id, poster_path FROM movies WHERE id = ?", (movie_id,)).fetchone()
+        after = conn.execute("SELECT id, created_at FROM poster_requests").fetchone()
+    assert movie["tmdb_id"] == 6 and movie["poster_path"] == "/h.jpg" and dict(after) == dict(before)
+    assert "No TMDB link." not in manager.get("/requests/active").text
+
+
+def test_only_managers_can_fix_title_links(manager):
+    sign_in_as_crew(manager, "sam")
+    assert manager.get("/requests/fix-title?kind=movie&id=1").status_code == 403
+    assert manager.post("/requests/fix-title", data={"kind": "movie", "id": "1", "tmdb_id": "1", "title": "x"}).status_code == 403

@@ -387,6 +387,43 @@ def adopt_title_requests(conn, movie_id: int, title: str, tmdb_id=None) -> int:
     return connected
 
 
+def link_title_requests(conn, request_id: int, tmdb_id: int, title: str, release_date="", poster_path=""):
+    """Fix the TMDB link of a title that isn't in the inventory. Every waiting request typed in by hand with the same title
+    gets the link, and every one keeps its own time in line. If the chosen TMDB title is already in the inventory, those requests
+    become normal requests for it (any design) at their original times. Returns (requests linked, movie id or None)."""
+    row = get_title_request(conn, request_id)
+    if row["status"] != "waiting":
+        raise RequestError("That request isn't waiting any more.")
+    if row["tmdb_id"] is not None:
+        raise RequestError("That request is already linked to a TMDB page.")
+    rows = conn.execute("SELECT id FROM title_requests WHERE status = 'waiting' AND tmdb_id IS NULL AND title = ? COLLATE NOCASE",
+                        (row["title"],)).fetchall()
+    ids = [r["id"] for r in rows] or [request_id]
+    marks = ",".join("?" for _ in ids)
+    movie = conn.execute("SELECT id FROM movies WHERE tmdb_id = ?", (tmdb_id,)).fetchone()
+    conn.execute(f"UPDATE title_requests SET tmdb_id = ?, title = ?, release_date = ?, poster_path = ? WHERE id IN ({marks})",
+                 (tmdb_id, " ".join(title.split()) or row["title"], release_date or None, poster_path or None, *ids))
+    if movie:
+        adopt_title_requests(conn, movie["id"], title, tmdb_id)
+    return len(ids), (movie["id"] if movie else None)
+
+
+def link_movie(conn, movie_id: int, tmdb_id: int, release_date="", poster_path="", popularity=0.0) -> None:
+    """Fix the TMDB link of a movie that is in the inventory. Its requests, and everyone's place in line, are untouched.
+    Details the movie is missing (opening date, poster) are filled in from TMDB; ones it has are kept."""
+    movie = conn.execute("SELECT * FROM movies WHERE id = ?", (movie_id,)).fetchone()
+    if movie is None:
+        raise RequestError("That movie no longer exists.")
+    if movie["tmdb_id"] is not None:
+        raise RequestError("That movie is already linked to a TMDB page.")
+    other = conn.execute("SELECT title FROM movies WHERE tmdb_id = ? AND id != ?", (tmdb_id, movie_id)).fetchone()
+    if other:
+        raise RequestError(f"That TMDB page is already linked to {other['title']} in the inventory.")
+    conn.execute("UPDATE movies SET tmdb_id = ?, release_date = COALESCE(NULLIF(release_date, ''), ?), "
+                 "poster_path = COALESCE(NULLIF(poster_path, ''), ?), popularity = ? WHERE id = ?",
+                 (tmdb_id, release_date or None, poster_path or None, popularity or 0, movie_id))
+
+
 def get_title_request(conn, request_id: int):
     row = conn.execute("SELECT t.*, u.display_name FROM title_requests t JOIN users u ON u.id = t.user_id WHERE t.id = ?",
                        (request_id,)).fetchone()

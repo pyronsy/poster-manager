@@ -127,6 +127,10 @@ Everyone has a **Design** link at the top right (next to their name) for their o
 - **Branding (admins):** the name shown in the top bar and a logo (PNG, JPEG, GIF or WebP up to 512 KB; SVG is refused).
 - **Two levels:** the site design is the default. A person's own choices override it option by option ("Use the site's" leaves an option alone). An admin can turn personal page design off so everyone sees the site design.
 
+## Fix title link
+
+On **Active requests** (managers), a title with no TMDB link shows **Fix title link**. It searches TMDB again and links the right page. For a title in inventory, nothing about the requests changes. For a title not in inventory, every waiting request typed in with that title is linked, each keeping its original date and place in line, and if the page is already in inventory they become normal requests there at their original times.
+
 ## Notifications and confirming receipt
 
 - Everyone has a **Notifications** bell (🔔) at the top right, next to their name. A number on it shows how many things are waiting. The number is **red** when a poster has been given to you and you haven't accepted it yet, and amber when posters are only ready to pick up.

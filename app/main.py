@@ -1336,7 +1336,7 @@ def active_requests(request: Request, user=Depends(require_manager)):
     refresh_pull_dates()
     with db() as conn:
         queues = poster_requests.queues_for(conn)
-        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, release_date, pull_date FROM movies")}
+        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, tmdb_id, release_date, pull_date FROM movies")}
         variants = [dict(r) for r in conn.execute("SELECT * FROM poster_variants ORDER BY name COLLATE NOCASE")]
         stocked_before = {(r["movie_id"], r["kind"]) for r in conn.execute("SELECT movie_id, kind FROM stocked_history")}
     rows = []
@@ -1349,7 +1349,7 @@ def active_requests(request: Request, user=Depends(require_manager)):
         voidable = (movie_id, kind) not in stocked_before
         for entry in queue["waiting"]:
             rows.append({**entry, "voidable": voidable, "title": movie["title"],
-                         "pulled": run_status(movie["release_date"], movie["pull_date"]) == "pull_now", "kind_label": poster_requests.LABELS[kind],
+                         "pulled": run_status(movie["release_date"], movie["pull_date"]) == "pull_now", "unlinked": movie["tmdb_id"] is None, "kind_label": poster_requests.LABELS[kind],
                          "design_name": names.get(entry["variant_id"]),
                          "designs": [v for v in designs if (v["id"] == entry["variant_id"] and not entry.get("design_gone")) or v["id"] in entry["change_to"]],
                          "give_block": poster_requests.give_block(movie["pull_date"]),
@@ -1618,6 +1618,56 @@ def create_title_request(request: Request, title: str = Form(""), kind: str = Fo
                    "It isn't in the inventory yet. When a manager adds it, the request connects automatically for any design"
                    + (f", keeping its date of {local_label(made_at)}." if made_at else "."))
     return go("/requests")
+
+
+@app.get("/requests/fix-title")
+def fix_title_page(request: Request, kind: str = "", id: int = 0, q: str = "", user=Depends(require_manager)):
+    """Search TMDB again for the right page for a title that isn't linked to one."""
+    with db() as conn:
+        if kind == "movie":
+            row = conn.execute("SELECT id, title, tmdb_id FROM movies WHERE id = ?", (id,)).fetchone()
+        elif kind == "title":
+            row = conn.execute("SELECT id, title, tmdb_id FROM title_requests WHERE id = ? AND status = 'waiting'", (id,)).fetchone()
+        else:
+            row = None
+        if row is None:
+            flash(request, "That listing no longer exists.", "error")
+            return go("/requests/active")
+        if row["tmdb_id"] is not None:
+            flash(request, f"{row['title']} is already linked to a TMDB page.")
+            return go("/requests/active")
+        taken = {r["tmdb_id"]: r["title"] for r in conn.execute("SELECT title, tmdb_id FROM movies WHERE tmdb_id IS NOT NULL")}
+    query = q.strip() or row["title"]
+    results, error = [], None
+    try:
+        results = tmdb.search_movies(query)
+    except tmdb.TMDBError as err:
+        error = str(err)
+    return render(request, "fix_title.html", user, kind=kind, item=row, q=query, results=results, error=error, taken=taken, kind_is_movie=(kind == "movie"))
+
+
+@app.post("/requests/fix-title")
+def fix_title_save(request: Request, kind: str = Form(""), id: int = Form(0), tmdb_id: int = Form(0), title: str = Form(""),
+                   release_date: str = Form(""), poster_path: str = Form(""), popularity: float = Form(0), user=Depends(require_manager)):
+    try:
+        with db() as conn:
+            if kind == "movie":
+                name = conn.execute("SELECT title FROM movies WHERE id = ?", (id,)).fetchone()
+                poster_requests.link_movie(conn, id, tmdb_id, release_date.strip()[:10], poster_path.strip(), popularity)
+                log(conn, user, "fix_title_link", f"{name['title'] if name else id}: linked to TMDB {tmdb_id} ({title})")
+                message = f"{name['title']} is now linked to {title} on TMDB. Everyone's place in line is unchanged."
+            elif kind == "title":
+                count, movie_id = poster_requests.link_title_requests(conn, id, tmdb_id, title, release_date.strip()[:10], poster_path.strip())
+                log(conn, user, "fix_title_link", f"{title}: {count} request(s) linked to TMDB {tmdb_id}" + (", connected to the inventory" if movie_id else ""))
+                message = (f"Linked {count} request{'s' if count != 1 else ''} to {title} on TMDB. Each keeps its original time and place in line."
+                           + (" The title is already in inventory, so they are now normal requests for it." if movie_id else ""))
+            else:
+                raise poster_requests.RequestError("That listing no longer exists.")
+    except poster_requests.RequestError as err:
+        flash(request, str(err), "error")
+        return go("/requests/active")
+    flash(request, message)
+    return go("/requests/active")
 
 
 @app.post("/requests/title/{request_id}/cancel")

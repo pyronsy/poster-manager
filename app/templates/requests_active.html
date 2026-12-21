@@ -9,7 +9,7 @@
   <tbody>
   {% for r in group %}
   <tr>
-    <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
+    <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a>{% if r.unlinked %}<br><span class="muted">No TMDB link.</span> <a href="/requests/fix-title?kind=movie&amp;id={{ r.movie_id }}">Fix title link</a>{% endif %}</td>
     <td data-label="Poster">{{ r.kind_label }}</td>
     <td data-label="#">{{ r.position }}</td>
     <td data-label="Person">{{ r.display_name }}</td>
@@ -96,6 +96,7 @@
   <tr>
     <td data-label="Title">{{ t.title }}{% if t.release_date %} <span class="muted">({{ t.release_date[:4] }})</span>{% endif %}{% if t.tmdb_id %} <span class="pill">TMDB match</span>{% endif %}</td><td data-label="Poster">{{ t.kind_label }}</td><td data-label="Person">{{ t.display_name }}</td><td data-label="Asked">{{ t.created_at[:10] }}</td>
     <td data-label="Actions">
+      {% if not t.tmdb_id %}<a class="button" href="/requests/fix-title?kind=title&amp;id={{ t.id }}">Fix title link</a>{% endif %}
       <a class="button" href="/movies/add?q={{ t.title|urlencode }}">Add to inventory</a>
       <form method="post" action="/requests/title/{{ t.id }}/cancel" class="inline"><button>Dismiss</button></form>
     </td>
