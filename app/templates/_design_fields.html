@@ -1,0 +1,68 @@
+{# Shared by the personal and the site design forms. Expects: level ("site" or "user"), vals (the options set at this level),
+   site (the site's options), d (the design module). #}
+{% set personal = level == "user" %}
+{% macro pick(key, label, options, allow_custom=False) %}
+  {% set current = vals.get(key) %}
+  <label>{{ label }}
+    <select name="{{ key }}">
+      {% if personal %}<option value="">Use the site's</option>{% endif %}
+      {% for value, text in options.items() %}
+      <option value="{{ value }}"{% if current == value or (not personal and not current and d.DEFAULTS[key] == value) %} selected{% endif %}>{{ text if text is string else value|capitalize }}</option>
+      {% endfor %}
+      {% if allow_custom %}<option value="custom"{% if current and current.startswith('#') %} selected{% endif %}>Custom colour</option>{% endif %}
+    </select>
+  </label>
+{% endmacro %}
+
+<fieldset>
+  <legend>Look and feel</legend>
+  <div class="fields">
+    {{ pick("theme", "Colours", d.THEMES) }}
+    {{ pick("accent", "Accent colour", d.ACCENTS, True) }}
+    <label>Custom accent colour <input type="color" name="accent_custom" value="{{ vals.get('accent') if vals.get('accent', '').startswith('#') else '#1f5fbf' }}"></label>
+    {{ pick("font", "Text size", d.FONTS) }}
+    {{ pick("density", "Spacing", d.DENSITIES) }}
+  </div>
+  <p class="muted">The custom colour is only used when the accent colour above is set to Custom colour.</p>
+</fieldset>
+
+<fieldset>
+  <legend>Page layout</legend>
+  <div class="fields">
+    {{ pick("width", "Page width", d.WIDTHS) }}
+    {{ pick("view", "Lists", d.VIEWS) }}
+  </div>
+  <p><strong>Table columns to hide</strong></p>
+  {% if personal %}
+  <label class="check"><input type="checkbox" name="custom_columns" value="1"{% if 'columns' in vals %} checked{% endif %}> Choose my own columns (otherwise the site's are used)</label>
+  {% endif %}
+  <div class="fields">
+    {% set hidden_now = vals.get('columns', site.get('columns', []) if personal else []) %}
+    {% for c in d.COLUMNS %}
+    <label class="check"><input type="checkbox" name="hide_columns" value="{{ c }}"{% if c in hidden_now %} checked{% endif %}> {{ c }}</label>
+    {% endfor %}
+  </div>
+  <p class="muted">Hides that column in every table that has it. The Movie and Actions columns can't be hidden.</p>
+</fieldset>
+
+<fieldset>
+  <legend>Sections on each page</legend>
+  <p class="muted">Number the sections to set their order, and untick one to hide it. A hidden section is only hidden, nothing is removed.</p>
+  {% for page, info in d.SECTIONS.items() %}
+  {% set label, parts = info %}
+  {% set src = vals.get('sections', {}).get(page) or (site.get('sections', {}).get(page) if personal else None) or {} %}
+  {% set order = src.get('order') or (parts|map(attribute=0)|list) %}
+  <h3>{{ label }}</h3>
+  {% if personal %}
+  <label class="check"><input type="checkbox" name="custom_{{ page }}" value="1"{% if page in vals.get('sections', {}) %} checked{% endif %}> Arrange this page my own way (otherwise the site's order is used)</label>
+  {% endif %}
+  {% for sid, text in parts %}
+  <div class="section-row">
+    <select name="order_{{ page }}_{{ sid }}" aria-label="Position of {{ text }}">
+      {% for n in range(1, parts|length + 1) %}<option value="{{ n }}"{% if order.index(sid) + 1 == n %} selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select>
+    <label class="check"><input type="checkbox" name="show_{{ page }}_{{ sid }}" value="1"{% if sid not in src.get('hidden', []) %} checked{% endif %}> {{ text }}</label>
+  </div>
+  {% endfor %}
+  {% endfor %}
+</fieldset>

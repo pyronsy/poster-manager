@@ -116,6 +116,17 @@ Everyone, including admins, can change the name shown to the crew on their **pro
 right). The username used to sign in doesn't change. Admins and managers can still see it on the Crew page. Name changes are
 recorded in the activity log. Password and (for admins) email changes are on the same page.
 
+## Page design
+
+Everyone has a **Design** link at the top right (next to their name) for their own page design. Admins also get **Page design and branding** under Settings for the site-wide default, which is all the sign-in page uses.
+
+- **Live preview:** the Design pages show a sample (text, buttons, a table and the section order) that changes as you pick options, and the page itself changes too. Nothing is saved until you press Save.
+- **Look and feel:** light, dark or match the device; a colour theme (seven themes inspired by theatre chains such as AMC, Regal, Cinemark, Marcus, Alamo Drafthouse, Cineplex and Landmark, or any custom accent colour; they are rough approximations picked by eye, not official brand colours, and the chains aren't connected to this app); text size (small to extra large); spacing (compact, normal, roomy).
+- **Page layout:** page width (narrow to full width), tables or cards everywhere (phones always get cards), and hiding the Poster, Design, Asked, Person or Given columns in tables.
+- **Sections:** on Active requests, Request a Poster and a movie's page, each section can be moved up or down and hidden. Hidden sections are only hidden; nothing is removed.
+- **Branding (admins):** the name shown in the top bar and a logo (PNG, JPEG, GIF or WebP up to 512 KB; SVG is refused).
+- **Two levels:** the site design is the default. A person's own choices override it option by option ("Use the site's" leaves an option alone). An admin can turn personal page design off so everyone sees the site design.
+
 ## Notifications and confirming receipt
 
 - Everyone has a **Notifications** bell (🔔) at the top right, next to their name. A number on it shows how many things are waiting. The number is **red** when a poster has been given to you and you haven't accepted it yet, and amber when posters are only ready to pick up.
@@ -130,6 +141,7 @@ recorded in the activity log. Password and (for admins) email changes are on the
 
 ## Giving posters out, and pull dates
 
+- **Active requests are in three groups** (managers): 1) pulled titles waiting for distribution, 2) other titles in inventory, 3) titles not in inventory. Titles given out and waiting for the person to accept are listed after them.
 - **Posters are only given on or after the movie's pull date.** On **Active requests**, a movie whose pull date is
   in the future, or not set, shows "Can't be given yet" instead of the **Mark as given** button, and the server refuses the
   request too. There is no override: change the pull date on the movie page if it is wrong.

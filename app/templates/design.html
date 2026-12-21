@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Page design{% endblock %}
+{% block content %}
+<h1>Page design</h1>
+<p class="muted">Choose how the pages look for you. This only changes your own view. Anything you leave on "Use the site's" follows the design an admin has set for the whole site.</p>
+{% if user.is_admin %}<p><a href="/design/site">Set the site's page design and branding</a></p>{% endif %}
+{% if not allow_user %}
+<p class="notice error" role="status">An admin has turned off personal page design, so everyone sees the site's design.</p>
+{% else %}
+<form method="post" action="/design" class="design-form">
+  {% set level = "user" %}{% set vals = mine %}
+  {% include "_design_preview.html" %}
+  {% include "_design_fields.html" %}
+  <button class="primary">Save my design</button>
+</form>
+<form method="post" action="/design/reset"><p><button>Go back to the site's design</button></p></form>
+{% endif %}
+{% endblock %}

@@ -11,11 +11,12 @@ from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
+from starlette.responses import Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import archive, cases, config, images, layouts, mailer, poster_requests, storage, tmdb, vision
+from . import archive, cases, config, design, images, layouts, mailer, poster_requests, storage, tmdb, vision
 from .auth import hash_password, new_temp_password, password_problem, verify_password
 from .db import data_dir, db, init_db, log
 from .status import LABELS, STATUS_ORDER, parse_date, run_status
@@ -77,11 +78,19 @@ def flash(request: Request, text: str, kind: str = "ok") -> None:
     request.session["flash"] = {"text": text, "kind": kind}
 
 
+def design_brand() -> str:
+    """The name in the top bar when an admin hasn't chosen one."""
+    return ""
+
+
 def render(request: Request, name: str, user=None, status_code: int = 200, **context):
     context["user"] = user
     context["flash"] = request.session.pop("flash", None)
     context["kinds"] = KINDS
     context["storage_warning"] = storage.warning() if user is not None and user["is_manager"] else None
+    with db() as conn:
+        context["page_design"] = design.Page(design.effective(conn, user["id"] if user is not None else None),
+                                             design_brand(), design.has_logo(conn))
     if user is not None:
         with db() as conn:
             waiting = poster_requests.notifications_for(conn, user["id"])
@@ -1327,7 +1336,7 @@ def active_requests(request: Request, user=Depends(require_manager)):
     refresh_pull_dates()
     with db() as conn:
         queues = poster_requests.queues_for(conn)
-        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, pull_date FROM movies")}
+        movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, release_date, pull_date FROM movies")}
         variants = [dict(r) for r in conn.execute("SELECT * FROM poster_variants ORDER BY name COLLATE NOCASE")]
         stocked_before = {(r["movie_id"], r["kind"]) for r in conn.execute("SELECT movie_id, kind FROM stocked_history")}
     rows = []
@@ -1339,7 +1348,8 @@ def active_requests(request: Request, user=Depends(require_manager)):
         names = {v["id"]: v["name"] for v in designs}
         voidable = (movie_id, kind) not in stocked_before
         for entry in queue["waiting"]:
-            rows.append({**entry, "voidable": voidable, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
+            rows.append({**entry, "voidable": voidable, "title": movie["title"],
+                         "pulled": run_status(movie["release_date"], movie["pull_date"]) == "pull_now", "kind_label": poster_requests.LABELS[kind],
                          "design_name": names.get(entry["variant_id"]),
                          "designs": [v for v in designs if (v["id"] == entry["variant_id"] and not entry.get("design_gone")) or v["id"] in entry["change_to"]],
                          "give_block": poster_requests.give_block(movie["pull_date"]),
@@ -1349,7 +1359,100 @@ def active_requests(request: Request, user=Depends(require_manager)):
     with db() as conn:
         titles = poster_requests.waiting_titles(conn)
         unconfirmed = [r for r in poster_requests.listing(conn, ("given",), order="r.resolved_at DESC, r.id DESC") if not r["received_at"]]
-    return render(request, "requests_active.html", user, rows=rows, titles=titles, unconfirmed=unconfirmed)
+    pulled_rows = [r for r in rows if r["pulled"]]
+    other_rows = [r for r in rows if not r["pulled"]]
+    return render(request, "requests_active.html", user, rows=rows, pulled_rows=pulled_rows, other_rows=other_rows,
+                  titles=titles, unconfirmed=unconfirmed)
+
+
+# ---------- page design ----------
+
+def _design_page(request, user, name, status_code=200, **extra):
+    with db() as conn:
+        site = design.site(conn)
+        mine = design.personal(conn, user["id"])
+        logo = design.has_logo(conn)
+        base = design.effective(conn, None)         # what the site shows; the live preview falls back to it
+    preview = {"css": design.all_css(), "base": {k: base[k] for k in ("theme", "accent", "font", "density", "width", "view")}
+               | {"columns": base.get("columns", []), "sections": base.get("sections", {})},
+               "pages": {page: [part[0] for part in info[1]] for page, info in design.SECTIONS.items()}}
+    return render(request, name, user, status_code=status_code, d=design, site=site, mine=mine, logo=logo,
+                  allow_user=site.get("allow_user", True), preview=preview, **extra)
+
+
+@app.get("/design")
+def design_page(request: Request, user=Depends(require_user)):
+    return _design_page(request, user, "design.html")
+
+
+@app.post("/design")
+async def design_save(request: Request, user=Depends(require_user)):
+    form = await request.form()
+    with db() as conn:
+        if not design.site(conn).get("allow_user", True):
+            raise HTTPException(status_code=403, detail="An admin has turned off personal page design.")
+        design.save_personal(conn, user["id"], design.from_form(form, False, design.personal(conn, user["id"])))
+    flash(request, "Your page design is saved.")
+    return go("/design")
+
+
+@app.post("/design/reset")
+def design_reset(request: Request, user=Depends(require_user)):
+    with db() as conn:
+        design.save_personal(conn, user["id"], {})
+    flash(request, "Your page design is back to the site's.")
+    return go("/design")
+
+
+@app.get("/design/site")
+def design_site_page(request: Request, user=Depends(require_admin)):
+    return _design_page(request, user, "design_site.html")
+
+
+@app.post("/design/site")
+async def design_site_save(request: Request, user=Depends(require_admin)):
+    form = await request.form()
+    with db() as conn:
+        design.save_site(conn, design.from_form(form, True, {}))
+        log(conn, user, "design", "Changed the site page design")
+    flash(request, "The site page design is saved. It applies to everyone who hasn't chosen their own.")
+    return go("/design/site")
+
+
+@app.post("/design/site/logo")
+async def design_logo_save(request: Request, user=Depends(require_admin)):
+    form = await request.form()
+    upload = form.get("logo")
+    raw = await upload.read() if upload is not None and hasattr(upload, "read") else b""
+    with db() as conn:
+        problem = design.save_logo(conn, raw)
+        if not problem:
+            log(conn, user, "design", "Changed the logo")
+    if problem:
+        flash(request, problem, "error")
+    else:
+        flash(request, "Logo saved.")
+    return go("/design/site")
+
+
+@app.post("/design/site/logo/remove")
+def design_logo_remove(request: Request, user=Depends(require_admin)):
+    with db() as conn:
+        design.remove_logo(conn)
+        log(conn, user, "design", "Removed the logo")
+    flash(request, "Logo removed.")
+    return go("/design/site")
+
+
+@app.get("/design/logo")
+def design_logo():
+    with db() as conn:
+        found = design.logo(conn)
+    if not found:
+        raise HTTPException(status_code=404, detail="No logo.")
+    kind, raw = found
+    return Response(raw, media_type=kind, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache",
+                                                    "Content-Security-Policy": "default-src 'none'"})
 
 
 @app.get("/requests/history")

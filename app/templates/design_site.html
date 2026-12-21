@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Site page design{% endblock %}
+{% block content %}
+<h1>Site page design and branding</h1>
+<p class="muted">This is the default for everyone, including the sign-in page. People can still choose their own look on their <a href="/design">Page design</a> page unless you turn that off below.</p>
+<form method="post" action="/design/site" class="design-form">
+  {% set level = "site" %}{% set vals = site %}
+  <fieldset>
+    <legend>Branding</legend>
+    <div class="fields">
+      <label>Name in the top bar <input name="site_name" value="{{ site.get('site_name', '') }}" maxlength="{{ d.NAME_LIMIT }}" placeholder="Poster Manager"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="allow_user" value="1"{% if allow_user %} checked{% endif %}> Let people choose their own page design</label>
+  </fieldset>
+  {% include "_design_preview.html" %}
+  {% include "_design_fields.html" %}
+  <button class="primary">Save the site design</button>
+</form>
+
+<h2>Logo</h2>
+<p class="muted">Shown beside the name in the top bar. PNG, JPEG, GIF or WebP, up to 512 KB.</p>
+{% if logo %}<p><img src="/design/logo?v=1" alt="Current logo" style="max-height:4rem"></p>{% endif %}
+<form method="post" action="/design/site/logo" enctype="multipart/form-data" class="fields">
+  <label>Picture <input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
+  <button>Save logo</button>
+</form>
+{% if logo %}<form method="post" action="/design/site/logo/remove"><button class="danger">Remove the logo</button></form>{% endif %}
+{% endblock %}

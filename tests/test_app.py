@@ -1547,3 +1547,139 @@ def test_a_design_that_ran_out_asks_the_person_to_change_or_cancel(manager):
     assert "more copies than people" in manager.get("/requests").text
     assert manager.post(f"/requests/{my_id}/design", data={"variant_id": str(b)}).status_code == 303
     assert "gets one" in manager.get("/requests").text
+
+
+def test_active_requests_are_grouped_pulled_then_other_then_not_in_inventory(manager):
+    pulled = stocked_movie(manager, "Pulled Film")
+    showing = stocked_movie(manager, "Showing Film")
+    manager.post(f"/movies/{pulled}/dates", data={"release_date": "2000-01-01", "pull_date": "2001-01-01"})
+    manager.post(f"/movies/{showing}/dates", data={"release_date": "2000-01-01", "pull_date": ""})
+    sign_in_as_crew(manager, "sam")
+    for movie_id in (showing, pulled):                      # the showing title is asked for first
+        manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    manager.post("/requests/title", data={"title": "Not Added Yet", "kind": "one_sheet"})
+    sign_in_as_boss(manager)
+    page = manager.get("/requests/active").text
+    first, second, third = page.index("Pulled titles waiting"), page.index("Other titles in inventory"), page.index("Titles not in inventory")
+    assert first < second < third
+    assert first < page.index("Pulled Film") < second < page.index("Showing Film") < third < page.index("Not Added Yet")
+
+
+def test_given_waiting_for_confirmation_sits_under_the_pulled_group(manager):
+    movie_id = stocked_movie(manager, "Pulled Film")
+    manager.post(f"/movies/{movie_id}/dates", data={"release_date": "2000-01-01", "pull_date": "2001-01-01"})
+    sign_in_as_crew(manager, "sam")
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    sign_in_as_boss(manager)
+    page = manager.get("/requests/active").text
+    request_id = re.search(r"/requests/(\d+)/give", page).group(1)
+    variant_id = re.search(r'<option value="(\d+)"(?: selected)?>Teaser', page).group(1)
+    manager.post(f"/requests/{request_id}/give", data={"variant_id": variant_id})
+    page = manager.get("/requests/active").text
+    assert page.index("Pulled titles waiting") < page.index("Given, waiting for the person to confirm") < page.index("Other titles in inventory")
+
+
+# ---------- page design ----------
+
+def test_the_site_design_applies_to_everyone_and_a_person_can_override_it(manager):
+    manager.post("/design/site", data={"theme": "dark", "accent": "amc", "font": "large", "density": "compact", "width": "wide",
+                                        "view": "cards", "site_name": "Main Street Cinema", "allow_user": "1"})
+    page = manager.get("/").text
+    assert 'data-theme="dark"' in page and 'data-font="large"' in page and 'data-density="compact"' in page
+    assert 'data-width="wide"' in page and 'data-view="cards"' in page
+    assert "Main Street Cinema" in page and "--accent:#c8102e" in page and ".top{background:#141414" in page      # the AMC style theme
+    manager.post("/logout")
+    login = manager.get("/login").text
+    assert "Main Street Cinema" in login and 'data-theme="dark"' in login          # the sign-in page uses the site design too
+    sign_in_as_boss(manager)
+    manager.post("/design", data={"theme": "light", "font": ""})            # only the theme is theirs
+    page = manager.get("/").text
+    assert 'data-theme="light"' in page and 'data-font="large"' in page
+
+
+def test_personal_design_can_be_switched_off_and_reset(manager):
+    manager.post("/design", data={"theme": "dark"})
+    assert 'data-theme="dark"' in manager.get("/").text
+    manager.post("/design/reset")
+    assert 'data-theme="auto"' in manager.get("/").text
+    manager.post("/design/site", data={"theme": "light"})                       # allow_user left out: personal design is off
+    assert manager.post("/design", data={"theme": "dark"}).status_code == 403
+    assert "turned off" in manager.get("/design").text
+    assert 'data-theme="light"' in manager.get("/").text
+
+
+def test_only_admins_set_the_site_design_and_bad_values_are_ignored(manager):
+    sign_in_as_crew(manager, "sam")
+    assert manager.get("/design/site").status_code == 403
+    assert manager.post("/design/site", data={"theme": "dark"}).status_code == 403
+    manager.post("/design", data={"theme": "<script>", "accent": "custom", "accent_custom": "red; background:url(x)", "font": "huge"})
+    page = manager.get("/").text
+    assert "<script>" not in page.split("</head>")[0] and 'data-theme="auto"' in page and 'data-font="normal"' in page
+    manager.post("/design", data={"accent": "custom", "accent_custom": "#aa3366"})
+    assert "#aa3366" in manager.get("/").text
+
+
+def test_sections_can_be_reordered_and_hidden(manager):
+    data = {"order_active_pulled": "4", "order_active_confirm": "3", "order_active_other": "2", "order_active_notinv": "1",
+            "show_active_pulled": "1", "show_active_other": "1", "show_active_notinv": "1", "allow_user": "1"}      # "confirm" is left unticked: hidden
+    manager.post("/design/site", data=data)
+    page = manager.get("/requests/active").text
+    assert 'data-sec="notinv" style="order:0"' in page and 'data-sec="pulled" style="order:3"' in page
+    assert re.search(r'data-sec="confirm"[^>]*hidden', page) and not re.search(r'data-sec="other"[^>]*hidden', page)
+    manager.post("/design", data={"custom_active": "1", "order_active_pulled": "1", "order_active_confirm": "2",
+                                  "order_active_other": "3", "order_active_notinv": "4", "show_active_pulled": "1",
+                                  "show_active_confirm": "1", "show_active_other": "1", "show_active_notinv": "1"})
+    page = manager.get("/requests/active").text
+    assert 'data-sec="pulled" style="order:0"' in page and not re.search(r'data-sec="confirm"[^>]*hidden', page)
+
+
+def test_hidden_columns_are_sent_to_the_page(manager):
+    manager.post("/design/site", data={"hide_columns": ["Asked", "Poster"], "allow_user": "1"})
+    page = manager.get("/").text
+    assert 'data-hide-cols="["Poster", "Asked"]"' in page
+    assert re.search(r'value="Asked" checked', manager.get("/design/site").text)
+
+
+def test_the_logo_is_checked_stored_and_served_to_everyone(manager):
+    assert manager.get("/design/logo").status_code == 404
+    manager.post("/design/site/logo", files={"logo": ("logo.svg", b"<svg onload=alert(1)></svg>", "image/svg+xml")})
+    assert manager.get("/design/logo").status_code == 404                           # SVG is refused
+    manager.post("/design/site/logo", files={"logo": ("logo.png", PNG, "image/png")})
+    shown = manager.get("/design/logo")
+    assert shown.status_code == 200 and shown.headers["content-type"] == "image/png" and shown.content == PNG
+    assert shown.headers["x-content-type-options"] == "nosniff"
+    assert 'src="/design/logo"' in manager.get("/").text
+    manager.post("/logout")
+    assert manager.get("/design/logo").status_code == 200                           # the sign-in page shows it too
+    sign_in_as_boss(manager)
+    manager.post("/design/site/logo/remove")
+    assert manager.get("/design/logo").status_code == 404
+    manager.post("/design/site/logo", files={"logo": ("big.png", PNG + b"x" * 600_000, "image/png")})
+    assert manager.get("/design/logo").status_code == 404                           # too big
+
+
+def test_the_design_pages_show_the_current_choices(manager):
+    manager.post("/design/site", data={"theme": "dark", "accent": "custom", "accent_custom": "#aa3366", "allow_user": "1",
+                                        "hide_columns": ["Asked"], "order_movie_add": "1", "show_movie_add": "1"})
+    page = manager.get("/design/site").text
+    assert 'value="dark" selected' in page and 'value="custom" selected' in page and 'value="#aa3366"' in page
+    mine = manager.get("/design").text
+    assert "Use the site's" in mine and 'name="custom_columns"' in mine and "Arrange this page my own way" in mine
+    assert 'value="Asked" checked' in mine                                  # the site's hidden columns are the starting point
+    movie_id = add_movie(manager)
+    assert manager.get(f"/movies/{movie_id}").status_code == 200 and manager.get("/requests").status_code == 200
+
+
+def test_chain_themes_and_the_live_preview(manager):
+    for key in ("amc", "regal", "cinemark", "marcus", "alamo", "cineplex", "landmark"):
+        manager.post("/design/site", data={"accent": key, "allow_user": "1"})
+        page = manager.get("/").text
+        assert "--accent:" in page and ".top{background:" in page, key
+        assert "style" in manager.get("/design/site").text and f'value="{key}" selected' in manager.get("/design/site").text
+    manager.post("/design/site", data={"accent": "blue", "allow_user": "1"})            # an unknown name is ignored: the default colours
+    assert "--accent:" not in manager.get("/").text.split("</head>")[0]
+    page = manager.get("/design").text
+    assert 'id="design-data"' in page and "/static/design-preview.js" in page and 'id="preview"' in page
+    assert '"amc"' in page and "AMC style" in page
+    assert manager.get("/static/design-preview.js").status_code == 200
+    assert 'id="design-css"' in manager.get("/").text

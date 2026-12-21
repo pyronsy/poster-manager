@@ -3,13 +3,11 @@
 {% block content %}
 <h1>Active requests</h1>
 <p class="muted">Every poster request still waiting, grouped by movie and in line order. Hand posters over here.</p>
-{% if not rows %}
-<p class="empty">No requests are waiting.</p>
-{% else %}
+{% macro request_table(group) %}
 <table>
   <thead><tr><th>Movie</th><th>Poster</th><th>#</th><th>Person</th><th>Design</th><th>Asked</th><th>Status</th><th>Actions</th></tr></thead>
   <tbody>
-  {% for r in rows %}
+  {% for r in group %}
   <tr>
     <td data-label="Movie"><a href="/movies/{{ r.movie_id }}">{{ r.title }}</a></td>
     <td data-label="Poster">{{ r.kind_label }}</td>
@@ -47,9 +45,17 @@
   {% endfor %}
   </tbody>
 </table>
-<p class="muted">{{ rows|length }} waiting.</p>
-{% endif %}
+{% endmacro %}
 
+{% set S = page_design.sec("active") %}
+<div class="sections">
+<section class="sec" data-sec="pulled" style="order:{{ S.pulled.order }}"{% if S.pulled.hidden %} hidden{% endif %}>
+<h2>Pulled titles waiting for distribution</h2>
+<p class="muted">These titles have been pulled. Hand out the posters that came off the cases, in line order.</p>
+{% if not pulled_rows %}<p class="empty">No requests are waiting on pulled titles.</p>{% else %}{{ request_table(pulled_rows) }}<p class="muted">{{ pulled_rows|length }} waiting.</p>{% endif %}
+</section>
+
+<section class="sec" data-sec="confirm" style="order:{{ S.confirm.order }}"{% if S.confirm.hidden %} hidden{% endif %}>
 {% if unconfirmed %}
 <h2>Given, waiting for the person to confirm</h2>
 <p class="muted">These were handed over. The person presses Accept in their Notifications to confirm, which moves the request to Request History. Undo returns the copy to stock if you marked the wrong one.</p>
@@ -69,7 +75,15 @@
   </tbody>
 </table>
 {% endif %}
+</section>
 
+<section class="sec" data-sec="other" style="order:{{ S.other.order }}"{% if S.other.hidden %} hidden{% endif %}>
+<h2>Other titles in inventory</h2>
+<p class="muted">Titles that haven't been pulled yet. Posters can't be given until the pull date.</p>
+{% if not other_rows %}<p class="empty">No requests are waiting on other titles.</p>{% else %}{{ request_table(other_rows) }}<p class="muted">{{ other_rows|length }} waiting.</p>{% endif %}
+</section>
+
+<section class="sec" data-sec="notinv" style="order:{{ S.notinv.order }}"{% if S.notinv.hidden %} hidden{% endif %}>
 <h2>Titles not in inventory</h2>
 <p class="muted">Crew asked for these, but the movie isn't in inventory. Add the title to start taking requests for it, or dismiss the request.</p>
 {% if not titles %}
@@ -90,4 +104,6 @@
   </tbody>
 </table>
 {% endif %}
+</section>
+</div>
 {% endblock %}

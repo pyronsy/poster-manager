@@ -1,0 +1,28 @@
+{# A live sample: changes in the form show here (and on this page) straight away, before anything is saved. #}
+<fieldset id="preview">
+  <legend>Live preview</legend>
+  <p class="muted">Changes show here and on this page as you make them. Nothing is saved until you press the Save button.</p>
+  <h3>Sample page</h3>
+  <p>This is how normal text looks. <a href="#preview" onclick="return false">This is a link.</a></p>
+  <p><button type="button" class="primary">Primary button</button> <button type="button">Plain button</button></p>
+  <table>
+    <thead><tr><th>Movie</th><th>Poster</th><th>Person</th><th>Design</th><th>Asked</th></tr></thead>
+    <tbody>
+      <tr><td data-label="Movie">Sample Movie</td><td data-label="Poster">One-sheet</td><td data-label="Person">Sam</td><td data-label="Design">Teaser</td><td data-label="Asked">2026-12-01</td></tr>
+      <tr><td data-label="Movie">Another Movie</td><td data-label="Poster">Standee</td><td data-label="Person">Ann</td><td data-label="Design">Any design</td><td data-label="Asked">2026-12-03</td></tr>
+    </tbody>
+  </table>
+  <h3>Section order</h3>
+  <div class="fields">
+    {% for page, info in d.SECTIONS.items() %}
+    <div>
+      <p><strong>{{ info[0] }}</strong></p>
+      <ol class="sections" data-preview-page="{{ page }}">
+        {% for sid, text in info[1] %}<li data-sid="{{ sid }}">{{ text }}</li>{% endfor %}
+      </ol>
+    </div>
+    {% endfor %}
+  </div>
+</fieldset>
+<script type="application/json" id="design-data">{{ preview|tojson }}</script>
+<script src="/static/design-preview.js"></script>

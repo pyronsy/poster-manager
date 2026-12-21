@@ -1,17 +1,18 @@
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if page_design %} data-theme="{{ page_design.d.theme }}" data-font="{{ page_design.d.font }}" data-density="{{ page_design.d.density }}" data-width="{{ page_design.d.width }}" data-view="{{ page_design.d.view }}" data-hide-cols="{{ page_design.hide_columns }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#1f5fbf">
-  <title>{% block title %}Poster Manager{% endblock %}</title>
+  <title>{% block title %}{{ page_design.site_name if page_design else 'Poster Manager' }}{% endblock %}</title>
   <link rel="stylesheet" href="/static/style.css">
+  <style id="design-css">{% if page_design %}{{ page_design.css|safe }}{% endif %}</style>
 </head>
 <body>
 {% if user %}
 <header class="top">
-  <a class="brand" href="/">Poster Manager</a>
+  <a class="brand" href="/">{% if page_design and page_design.has_logo %}<img src="/design/logo" alt="">{% endif %}<span>{{ page_design.site_name if page_design else 'Poster Manager' }}</span></a>
   <input type="checkbox" id="menu-toggle" class="menu-toggle" aria-label="Show menu">
   <label for="menu-toggle" class="menu-button">Menu</label>
   <nav id="menu">
@@ -31,6 +32,7 @@
   <div class="user-area">
     <a class="bell" href="/notifications" title="Notifications"
        aria-label="Notifications{% if notification_confirm %}: {{ notification_confirm }} to confirm{% endif %}{% if notification_count %}, {{ notification_count }} waiting{% endif %}"><span aria-hidden="true">&#128276;</span>{% if notification_count %}<span class="badge{% if notification_confirm %} confirm{% endif %}" aria-hidden="true">{{ notification_count }}</span>{% endif %}</a>
+    <a class="design-link" href="/design" title="Page design">Design</a>
     <a class="profile-link" href="/profile">{{ user.display_name }}</a>
   </div>
 </header>
@@ -43,5 +45,18 @@
   {% block content %}{% endblock %}
 </main>
 <footer>This product uses the TMDB API but is not endorsed or certified by TMDB.</footer>
+<script>
+(function () {
+  var hide = []; try { hide = JSON.parse(document.documentElement.getAttribute("data-hide-cols") || "[]"); } catch (e) {}
+  if (!hide.length) return;
+  document.querySelectorAll("table").forEach(function (table) {
+    Array.prototype.forEach.call(table.querySelectorAll("thead th"), function (th, i) {
+      if (hide.indexOf(th.textContent.trim()) < 0) return;
+      th.hidden = true;
+      table.querySelectorAll("tbody tr").forEach(function (tr) { if (tr.children[i]) tr.children[i].hidden = true; });
+    });
+  });
+})();
+</script>
 </body>
 </html>

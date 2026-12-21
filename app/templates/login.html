@@ -2,6 +2,8 @@
 {% block title %}Sign in{% endblock %}
 {% block content %}
 <section class="narrow">
+  {% if page_design.has_logo %}<p><img src="/design/logo" alt="" style="max-height:4rem"></p>{% endif %}
+  <p class="muted">{{ page_design.site_name }}</p>
   <h1>Sign in</h1>
   <form method="post" action="/login" class="stack">
     <label>Username <input name="username" value="{{ username or '' }}" autocomplete="username" required></label>

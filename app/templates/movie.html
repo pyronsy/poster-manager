@@ -17,6 +17,9 @@
   </div>
 </section>
 
+{% set S = page_design.sec("movie") %}
+<div class="sections">
+<section class="sec" data-sec="variants" style="order:{{ S.variants.order }}"{% if S.variants.hidden %} hidden{% endif %}>
 <h2>Poster variants</h2>
 {% if not variants %}<p class="empty">No variants yet. Add the first one below.</p>{% endif %}
 {% for v in variants %}
@@ -65,7 +68,9 @@
   </details>
 </article>
 {% endfor %}
+</section>
 
+<section class="sec" data-sec="lines" style="order:{{ S.lines.order }}"{% if S.lines.hidden %} hidden{% endif %}>
 <h2 id="requests">Active requests</h2>
 <p class="muted">Who is waiting for this movie's posters. To ask for one, use <a href="/requests/new?movie_id={{ movie.id }}">Request a Poster</a>.</p>
 {% for q in request_lines if q.designs or q.waiting or q.given %}
@@ -105,7 +110,9 @@
   {% endif %}
 </section>
 {% endfor %}
+</section>
 
+<section class="sec" data-sec="add" style="order:{{ S.add.order }}"{% if S.add.hidden %} hidden{% endif %}>
 <h2>Add a variant</h2>
 <form method="post" action="/movies/{{ movie.id }}/variants" class="fields">
   <label>Name <input name="name" placeholder="Teaser, Final, Character..." required></label>
@@ -116,7 +123,9 @@
   {% if user.is_manager %}<label>Image link (optional) <input type="url" name="image_url" placeholder="https://..." maxlength="500"></label>{% endif %}
   <button class="primary">Add variant</button>
 </form>
+</section>
 
+<section class="sec" data-sec="remove" style="order:{{ S.remove.order }}"{% if S.remove.hidden %} hidden{% endif %}>
 {% if user.is_manager %}
 <h2>Remove this movie</h2>
 {% if not movie.archived_at %}
@@ -128,4 +137,6 @@
   <button class="danger">Delete movie</button>
 </form>
 {% endif %}
+</section>
+</div>
 {% endblock %}

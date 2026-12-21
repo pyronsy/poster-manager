@@ -16,12 +16,19 @@
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: light dark;
 }
+/* Dark colours apply when the device is dark (unless the person chose Light) or when they chose Dark. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --paper: #0e1622; --card: #16212f; --ink: #e6ebf2; --muted: #98a4b5;
-    --line: #263447; --accent: #5b9bf0; --accent-ink: #0e1622; --danger: #f2877f;
+    --line: #263447; --accent: #5b9bf0; --accent-ink: #0e1622; --danger: #f2877f; --star: #f0bf4a;
   }
 }
+:root[data-theme="dark"] {
+  --paper: #0e1622; --card: #16212f; --ink: #e6ebf2; --muted: #98a4b5;
+  --line: #263447; --accent: #5b9bf0; --accent-ink: #0e1622; --danger: #f2877f; --star: #f0bf4a;
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 img { max-width: 100%; }
@@ -119,7 +126,6 @@ legend { padding: 0 0.4rem; font-weight: 600; }
 .case-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.6rem; margin: 0.75rem 0; }
 
 :root { --star: #d9a21b; }
-@media (prefers-color-scheme: dark) { :root { --star: #f0bf4a; } }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .rating { margin-bottom: 0.75rem; background: var(--card); }
@@ -180,7 +186,7 @@ details.inline-details { display: inline-block; }
 details.inline-details summary { cursor: pointer; color: var(--accent); min-height: 2.75rem; display: inline-flex; align-items: center; }
 
 .user-area { margin-left: auto; display: inline-flex; align-items: center; gap: 0.25rem; }
-.profile-link { font-weight: 600; white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; }
+.profile-link, .design-link { font-weight: 600; white-space: nowrap; min-height: 2.75rem; display: inline-flex; align-items: center; }
 
 /* ---------- phones and small tablets ---------- */
 .menu-toggle, .menu-button { display: none; }
@@ -261,3 +267,43 @@ details.inline-details summary { cursor: pointer; color: var(--accent); min-heig
 
 label.check { display: flex; gap: 0.5rem; align-items: center; font-weight: normal; margin: 0.5rem 0; }
 label.check input { width: auto; flex: none; }
+
+
+/* ---------- page design options (Page design) ---------- */
+[hidden] { display: none !important; }
+html[data-font="small"] { font-size: 90%; }
+html[data-font="large"] { font-size: 112.5%; }
+html[data-font="xlarge"] { font-size: 125%; }
+html[data-width="narrow"] main { max-width: 48rem; }
+html[data-width="wide"] main { max-width: 84rem; }
+html[data-width="full"] main { max-width: none; }
+html[data-density="compact"] th, html[data-density="compact"] td { padding: 0.3rem 0.6rem; }
+html[data-density="compact"] h2 { margin-top: 1.25rem; }
+html[data-density="compact"] main { padding-top: 0.5rem; }
+html[data-density="roomy"] th, html[data-density="roomy"] td { padding: 0.9rem 0.9rem; }
+html[data-density="roomy"] h2 { margin-top: 2.75rem; }
+html[data-density="roomy"] main { padding-top: 1.5rem; }
+.sections { display: flex; flex-direction: column; }
+ol.sections { list-style: none; padding-left: 0; margin: 0; }
+.brand { display: inline-flex; align-items: center; gap: 0.5rem; }
+.brand img { height: 2rem; width: auto; max-width: 8rem; object-fit: contain; }
+.design-form fieldset { border: 1px solid var(--line); border-radius: 0.5rem; background: var(--card); margin: 1rem 0; padding: 0.75rem 1rem; }
+.design-form legend { font-weight: 600; padding: 0 0.4rem; }
+.design-form .check { display: flex; align-items: center; gap: 0.5rem; color: var(--ink); min-height: 2.5rem; }
+.design-form .check input { width: auto; min-height: 0; }
+.design-form .section-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.25rem 0; flex-wrap: wrap; }
+.design-form .section-row select { width: 5rem; }
+.swatch { display: inline-block; width: 1rem; height: 1rem; border-radius: 50%; vertical-align: middle; border: 1px solid var(--line); }
+
+/* "Cards everywhere": the phone layout for tables, at any width. */
+html[data-view="cards"] table, html[data-view="cards"] thead, html[data-view="cards"] tbody, html[data-view="cards"] tr, html[data-view="cards"] td { display: block; }
+html[data-view="cards"] table { overflow: visible; background: none; border: 0; }
+html[data-view="cards"] thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-view="cards"] tr { margin-bottom: 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 0.5rem; overflow: hidden; }
+html[data-view="cards"] td { position: relative; padding: 0.5rem 0.75rem 0.5rem 8.5rem; min-height: 2.5rem; border-bottom: 1px solid var(--line); word-break: break-word; }
+html[data-view="cards"] td:last-child { border-bottom: 0; }
+html[data-view="cards"] td::before { content: attr(data-label); position: absolute; left: 0.75rem; top: 0.5rem; width: 7rem; color: var(--muted); font-size: 0.85rem; }
+html[data-view="cards"] td[data-label=""] { padding-left: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+html[data-view="cards"] td[data-label=""]::before { display: none; }
+html[data-view="cards"] td.actions { display: flex; padding-left: 0.75rem; }
+html[data-view="cards"] td.actions::before { display: none; }

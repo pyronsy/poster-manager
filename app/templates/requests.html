@@ -4,6 +4,9 @@
 <h1>Request a Poster</h1>
 <p class="muted">Ask for a poster to take home when a movie leaves. Each movie has a separate line for each kind of poster (one-sheet, standee, bus shelter, banner), ordered by who asked first.</p>
 
+{% set S = page_design.sec("requests") %}
+<div class="sections">
+<section class="sec" data-sec="mine" style="order:{{ S.mine.order }}"{% if S.mine.hidden %} hidden{% endif %}>
 <h2>Your requests</h2>
 {% if my_titles %}
 <ul class="request-list">
@@ -41,7 +44,9 @@
   {% endfor %}
 </ul>
 {% endif %}
+</section>
 
+<section class="sec" data-sec="ask" style="order:{{ S.ask.order }}"{% if S.ask.hidden %} hidden{% endif %}>
 <h2>Ask for a poster</h2>
 {% if not choices %}
 <p class="empty">No movies in the inventory yet.</p>
@@ -55,14 +60,18 @@
 </form>
 <p class="muted">You'll see the designs for that movie and can pick one, or ask for any design.</p>
 {% endif %}
+</section>
 
+<section class="sec" data-sec="missing" style="order:{{ S.missing.order }}"{% if S.missing.hidden %} hidden{% endif %}>
 <h2>Not in the list?</h2>
 <p class="muted">Search for the movie. Your request is matched to it, and when a manager adds the title to inventory it connects to your request automatically for any design. This doesn't add the movie.</p>
 <form method="get" action="/requests/title" class="fields">
   <label>Title <input name="q" required maxlength="200"></label>
   <button class="primary">Search</button>
 </form>
+</section>
 
+<section class="sec" data-sec="board" style="order:{{ S.board.order }}"{% if S.board.hidden %} hidden{% endif %}>
 <h2>Movies with requests</h2>
 {% if not board %}
 <p class="empty">Nobody is waiting for a poster right now.</p>
@@ -79,4 +88,6 @@
   {% endfor %}
 </ul>
 {% endif %}
+</section>
+</div>
 {% endblock %}
