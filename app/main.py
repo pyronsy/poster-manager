@@ -1329,6 +1329,7 @@ def active_requests(request: Request, user=Depends(require_manager)):
         queues = poster_requests.queues_for(conn)
         movies = {r["id"]: dict(r) for r in conn.execute("SELECT id, title, pull_date FROM movies")}
         variants = [dict(r) for r in conn.execute("SELECT * FROM poster_variants ORDER BY name COLLATE NOCASE")]
+        stocked_before = {(r["movie_id"], r["kind"]) for r in conn.execute("SELECT movie_id, kind FROM stocked_history")}
     rows = []
     for (movie_id, kind), queue in queues.items():
         movie = movies.get(movie_id)
@@ -1336,7 +1337,7 @@ def active_requests(request: Request, user=Depends(require_manager)):
             continue
         designs = [v for v in variants if v["movie_id"] == movie_id and v["kind"] == kind]
         names = {v["id"]: v["name"] for v in designs}
-        voidable = not poster_requests.ever_stocked(conn, movie_id, kind)
+        voidable = (movie_id, kind) not in stocked_before
         for entry in queue["waiting"]:
             rows.append({**entry, "voidable": voidable, "title": movie["title"], "kind_label": poster_requests.LABELS[kind],
                          "design_name": names.get(entry["variant_id"]),
