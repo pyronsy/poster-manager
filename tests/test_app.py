@@ -1799,3 +1799,15 @@ def test_a_title_not_in_inventory_can_be_connected_to_one_that_is(manager, monke
     assert manager.get(f"/requests/fix-title?kind=movie&id={movie_id}").status_code in (200, 303)
     sign_in_as_crew(manager, "bob")
     assert manager.post("/requests/fix-title/inventory", data={"id": "1", "movie_id": "1"}).status_code == 403
+
+
+def test_the_layout_page_runs_friday_to_thursday_and_the_archive_shows_every_request(manager):
+    page = manager.get("/layout?week=2026-12-09").text            # a Wednesday: the week began on Friday Dec 4
+    assert "Week of Fri Dec 4, 2026" in page and "week=2026-11-27" in page and "week=2026-12-11" in page
+    movie_id = stocked_movie(manager, "Gone Film", one_sheets=1, shelters=None)
+    sign_in_as_crew(manager, "sam")
+    manager.post("/requests", data={"movie_id": str(movie_id), "kind": "one_sheet"})
+    sign_in_as_boss(manager)
+    manager.post(f"/movies/{movie_id}/archive")
+    page = manager.get("/archive").text
+    assert "Gone Film" in page and "0 given, 1 short" in page and "Short: still waiting" in page

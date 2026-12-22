@@ -40,12 +40,14 @@ def titles_by_case(conn, layout_id):
     return {r["case_id"]: r["title"] for r in rows}
 
 
-def test_monday_of_and_label():
-    assert layouts.monday_of("2026-12-09") == date(2026, 12, 7)
-    assert layouts.monday_of("2026-12-07") == date(2026, 12, 7)
-    assert layouts.week_label(date(2026, 12, 7)) == "Week of Dec 7, 2026"
+def test_weeks_start_on_friday_and_label():
+    assert layouts.week_start_of("2026-12-09") == date(2026, 12, 4)       # a Wednesday belongs to the week that began the Friday before
+    assert layouts.week_start_of("2026-12-04") == date(2026, 12, 4)       # a Friday starts its own week
+    assert layouts.week_start_of("2026-12-10") == date(2026, 12, 4)       # Thursday is the last day of the week
+    assert layouts.week_start_of("2026-12-11") == date(2026, 12, 11)
+    assert layouts.week_label(date(2026, 12, 4)) == "Week of Fri Dec 4, 2026"
     today = date.today()
-    assert layouts.monday_of("not a date") == today - timedelta(days=today.weekday())
+    assert layouts.week_start_of("not a date") == today - timedelta(days=(today.weekday() - 4) % 7)
 
 
 def set_stars(conn, case_id, stars):
@@ -58,7 +60,7 @@ def test_suggest_uses_each_cases_fixed_rating():
             add_movie(conn, title, pop, day(10))
         for case_id, stars in ((1, 1.0), (2, 4.5), (3, 3.0)):
             set_stars(conn, case_id, stars)
-        layout_id = layouts.suggest(conn, layouts.monday_of(None))
+        layout_id = layouts.suggest(conn, layouts.week_start_of(None))
         assert titles_by_case(conn, layout_id) == {2: "A", 3: "B", 1: "C"}
 
 
@@ -68,7 +70,7 @@ def test_unrated_cases_use_the_default_stars_setting():
             add_movie(conn, title, pop, day(10))
         set_stars(conn, 1, 2.0)                     # case 1 rated 2 stars; cases 2 and 3 unrated
         config.save(default_stars=4.0, max_cases_per_title=1)   # unrated cases now outrank case 1
-        layout_id = layouts.suggest(conn, layouts.monday_of(None))
+        layout_id = layouts.suggest(conn, layouts.week_start_of(None))
         assert titles_by_case(conn, layout_id) == {2: "A", 3: "B"}
 
 
@@ -93,7 +95,7 @@ def test_saving_the_cases_keeps_or_changes_ratings_only_when_told_to():
 def test_suggest_replaces_a_draft_but_never_a_locked_week():
     with fresh_db() as conn:
         add_movie(conn, "A", 100, day(10))
-        start = layouts.monday_of(None)
+        start = layouts.week_start_of(None)
         first = layouts.suggest(conn, start)
         assert layouts.suggest(conn, start) == first                      # same week, same layout row
         assert conn.execute("SELECT COUNT(*) FROM layouts").fetchone()[0] == 1
@@ -109,7 +111,7 @@ def test_suggest_replaces_a_draft_but_never_a_locked_week():
 def test_manual_edits_and_shortage_warning():
     with fresh_db() as conn:
         _, variant_id = add_movie(conn, "Rare", 10, day(-5), copies=1)
-        layout_id = layouts.suggest(conn, layouts.monday_of(None))
+        layout_id = layouts.suggest(conn, layouts.week_start_of(None))
         layouts.save_slots(conn, layout_id, [(case_id, "") for case_id in range(1, 6)])   # start from empty
         assert layouts.shortages(conn, layout_id) == []
         layouts.save_slots(conn, layout_id, [(1, str(variant_id)), (2, str(variant_id))])
@@ -124,7 +126,7 @@ def test_manual_edits_and_shortage_warning():
 def test_view_warns_about_movies_that_should_be_pulled():
     with fresh_db() as conn:
         _, variant_id = add_movie(conn, "Old", 10, day(-40), pull=day(-1))
-        layout_id = layouts.suggest(conn, layouts.monday_of(None))
+        layout_id = layouts.suggest(conn, layouts.week_start_of(None))
         layouts.save_slots(conn, layout_id, [(1, str(variant_id))])
         layout = conn.execute("SELECT * FROM layouts WHERE id = ?", (layout_id,)).fetchone()
         view = layouts.build_view(conn, layout, date.today())
@@ -145,7 +147,7 @@ def test_only_one_sheets_are_suggested_or_selectable_for_a_layout():
         only_standee = conn.execute("INSERT INTO movies (title, popularity, release_date) VALUES ('Standee Only', 90, ?)", (day(-5),)).lastrowid
         add_standee(conn, only_standee)
         plain_id, plain_sheet = add_movie(conn, "Plain", 10, day(-5))
-        start = layouts.monday_of(None)
+        start = layouts.week_start_of(None)
         layout_id = layouts.suggest(conn, start)
         used = {r["variant_id"] for r in conn.execute("SELECT variant_id FROM layout_slots WHERE layout_id = ?", (layout_id,))}
         assert used == {plain_sheet}              # titles with a standee in stock are left out, and no standee is ever placed
@@ -164,7 +166,7 @@ def test_the_include_other_kinds_option_suggests_standee_titles_and_is_off_by_de
         only = conn.execute("INSERT INTO movies (title, popularity, release_date) VALUES ('Standee Only', 90, ?)", (day(-5),)).lastrowid
         only_standee = add_standee(conn, only)
         plain_id, plain_sheet = add_movie(conn, "Plain", 10, day(-5), copies=1)
-        start = layouts.monday_of(None)
+        start = layouts.week_start_of(None)
 
         def used(layout_id):
             return {r["variant_id"] for r in conn.execute("SELECT variant_id FROM layout_slots WHERE layout_id = ?", (layout_id,))}

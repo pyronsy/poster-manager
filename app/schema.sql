@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS case_ratings (
   PRIMARY KEY (case_id, user_id)
 );
 
--- One plan per week (week_start is the Monday). A locked plan can't be changed until unlocked.
+-- One plan per week (week_start is the Friday the week starts on; a week runs Friday to Thursday). A locked plan can't be changed until unlocked.
 CREATE TABLE IF NOT EXISTS layouts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   week_start TEXT NOT NULL UNIQUE,

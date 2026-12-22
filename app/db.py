@@ -114,6 +114,9 @@ def init_db() -> None:
                 conn.execute(f"ALTER TABLE title_requests ADD COLUMN {column} {kind}")
         upgrade_roles(conn)
         upgrade_kinds(conn)
+        # Layout weeks used to start on Monday. A week now starts on the Friday, so a saved Monday week moves to the Friday of that
+        # same calendar week (its titles, slots and lock are untouched). Safe to repeat: after the move nothing starts on a Monday.
+        conn.execute("UPDATE layouts SET week_start = date(week_start, '+4 days') WHERE strftime('%w', week_start) = '1'")
         # Remember what has ever been in stock, for databases made before that was tracked: what is in stock now, and what was handed out.
         conn.execute("INSERT OR IGNORE INTO stocked_history (movie_id, kind) SELECT movie_id, kind FROM poster_variants WHERE copies > 0")
         conn.execute("INSERT OR IGNORE INTO stocked_history (movie_id, kind) SELECT DISTINCT movie_id, kind FROM poster_requests WHERE status = 'given'")

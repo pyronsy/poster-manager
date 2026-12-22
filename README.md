@@ -127,6 +127,9 @@ Everyone has a **Design** link at the top right (next to their name) for their o
 - **Branding (admins):** the name shown in the top bar and a logo (PNG, JPEG, GIF or WebP up to 512 KB; SVG is refused).
 - **Two levels:** the site design is the default. A person's own choices override it option by option ("Use the site's" leaves an option alone). An admin can turn personal page design off so everyone sees the site design.
 
+- **Layout weeks run Friday to Thursday** so they line up with release dates. Layouts saved with Monday weeks are moved to the Friday of the same calendar week automatically.
+- **Archive shows every request** for each archived title: given out (and whether it was received), short (no stock remaining, voided, or still waiting with nothing to give), and cancelled.
+
 ## Fix title link
 
 On **Active requests** (managers), a title with no TMDB link shows **Fix title link**. It searches TMDB again and links the right page. For a title in inventory, nothing about the requests changes. For a title not in inventory, every waiting request typed in with that title is linked, each keeping its original date and place in line, and if the page is already in inventory they become normal requests there at their original times. A title not in inventory can also be connected to a title that is, by choosing it from the inventory list on the same page (useful when the spelling differs); the requests keep their original times and place in line.
@@ -151,7 +154,7 @@ On **Active requests** (managers), a title with no TMDB link shows **Fix title l
   request too. There is no override: change the pull date on the movie page if it is wrong.
 - **Pull dates fill in by themselves from the layouts.** When a title has opened (its opening date has come) and has no pull
   date, and it was on a **locked** weekly layout but is not on the next locked week's layout, its pull date is set to
-  the Monday of that next week, as long as that is on or after its opening date. The activity log records each automatic change.
+  the Friday of that next week, as long as that is on or after its opening date. The activity log records each automatic change.
   Dates set by hand are never replaced. Draft (unlocked) layouts are ignored, so lock each week's layout.
 - The update runs when the inventory, Active requests or the layout lock is used, and when the app starts. It only looks at
   weeks that have already started, and it needs a locked layout for the week the title dropped off.

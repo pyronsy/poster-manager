@@ -7,14 +7,27 @@
 <p class="empty">Nothing is archived yet.</p>
 {% else %}
 <table>
-  <thead><tr><th>Title</th><th>Pulled</th><th>In stock</th><th>Archived</th></tr></thead>
+  <thead><tr><th>Title</th><th>Pulled</th><th>In stock</th><th>Archived</th><th>Requests</th></tr></thead>
   <tbody>
   {% for m in movies %}
     <tr>
-      <td><a href="/movies/{{ m.id }}">{{ m.title }}</a></td>
+      <td data-label="Title"><a href="/movies/{{ m.id }}">{{ m.title }}</a></td>
       <td>{{ m.pull_date or "" }}</td>
       <td>{{ m.total }}</td>
       <td>{{ m.archived_at[:10] }}</td>
+      <td data-label="Requests">
+        {% set hist = m.history %}
+        {% if not hist.entries %}<span class="muted">None</span>{% else %}
+        <details>
+          <summary>{{ hist.given }} given, {{ hist.short }} short{% if hist.cancelled %}, {{ hist.cancelled }} cancelled{% endif %}</summary>
+          <ul class="history">
+            {% for e in hist.entries %}
+            <li class="request-{{ e.group }}"><strong>{{ e.person }}</strong>, {{ e.kind }} ({{ e.design }}), asked {{ e.asked[:10] }}. {{ e.outcome }}.</li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+      </td>
     </tr>
   {% endfor %}
   </tbody>

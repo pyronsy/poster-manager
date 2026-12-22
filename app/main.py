@@ -620,8 +620,10 @@ def archive_page(request: Request, user=Depends(require_manager)):
     refresh_pull_dates()
     with db() as conn:
         movies = archive.archived(conn)
+        history = archive.request_history(conn, [m["id"] for m in movies])
     for movie in movies:
         movie["status_label"] = LABELS[run_status(movie["release_date"], movie["pull_date"])]
+        movie["history"] = history[movie["id"]]
     return render(request, "archive.html", user, movies=movies)
 
 
@@ -1176,7 +1178,7 @@ def layout_url(start: date) -> str:
 
 @app.get("/layout")
 def layout_page(request: Request, week: str = "", user=Depends(require_manager)):
-    start = layouts.monday_of(week)
+    start = layouts.week_start_of(week)
     view = {}
     with db() as conn:
         configured = cases.is_configured(conn)
@@ -1191,7 +1193,7 @@ def layout_page(request: Request, week: str = "", user=Depends(require_manager))
 @app.get("/layout/print")
 def layout_print(request: Request, week: str = "", user=Depends(require_manager)):
     """A plain list for printing: each case and the title of the movie in it. Nothing else."""
-    start = layouts.monday_of(week)
+    start = layouts.week_start_of(week)
     view = {}
     with db() as conn:
         layout = layouts.find(conn, start)
@@ -1206,7 +1208,7 @@ def layout_print(request: Request, week: str = "", user=Depends(require_manager)
 
 @app.post("/layout/suggest")
 def layout_suggest(request: Request, week: str = Form(""), other_kinds: str = Form(""), user=Depends(require_manager)):
-    start = layouts.monday_of(week)
+    start = layouts.week_start_of(week)
     with db() as conn:
         if not cases.is_configured(conn):
             flash(request, "Set up your poster cases first.", "error")

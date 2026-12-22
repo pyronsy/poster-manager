@@ -148,7 +148,7 @@ def test_old_databases_accept_the_newer_poster_kinds_without_losing_data():
         INSERT INTO poster_variants (movie_id, name, kind, copies) VALUES (1, 'Teaser', 'one_sheet', 4), (1, 'Huge', 'bus_shelter', 2);
         INSERT INTO poster_requests (movie_id, user_id, kind, variant_id) VALUES (1, 1, 'bus_shelter', 2);
         INSERT INTO title_requests (user_id, title, kind) VALUES (1, 'Other', 'one_sheet');
-        INSERT INTO layouts (week_start) VALUES ('2026-12-07');
+        INSERT INTO layouts (week_start) VALUES ('2026-12-07');   -- a Monday week, as earlier versions saved
         INSERT INTO cases (area, position) VALUES ('inside', 1);
         INSERT INTO layout_slots (layout_id, case_id, variant_id) VALUES (1, 1, 2);
     """)
@@ -170,6 +170,7 @@ def test_old_databases_accept_the_newer_poster_kinds_without_losing_data():
             ("Teaser", "one_sheet", 4), ("Huge", "bus_shelter", 2)]
         assert conn.execute("SELECT variant_id FROM poster_requests WHERE kind = 'bus_shelter'").fetchone()[0] == 2
         assert conn.execute("SELECT variant_id FROM layout_slots").fetchone()[0] == 2           # links to designs survive the rebuild
+        assert conn.execute("SELECT week_start FROM layouts").fetchone()[0] == "2026-12-11"      # the Monday week moved to its Friday
         assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'one_active_request'").fetchone()   # and so do the indexes
         try:
             conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind) VALUES (1, 1, 'banner')")

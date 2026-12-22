@@ -283,6 +283,8 @@ html[data-density="compact"] main { padding-top: 0.5rem; }
 html[data-density="roomy"] th, html[data-density="roomy"] td { padding: 0.9rem 0.9rem; }
 html[data-density="roomy"] h2 { margin-top: 2.75rem; }
 html[data-density="roomy"] main { padding-top: 1.5rem; }
+ul.history { margin: 0.4rem 0 0; padding-left: 1.1rem; }
+ul.history li { margin: 0.2rem 0; }
 .sections { display: flex; flex-direction: column; }
 ol.sections { list-style: none; padding-left: 0; margin: 0; }
 .brand { display: inline-flex; align-items: center; gap: 0.5rem; }

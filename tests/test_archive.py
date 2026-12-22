@@ -69,7 +69,7 @@ def test_archived_titles_are_not_suggested_for_the_layout():
         movie_id, _ = add_movie(conn, "Hidden", 99, day(-10), copies=5)       # still showing, archived by hand
         add_movie(conn, "Visible", 1, day(-10), copies=5)
         archive.archive(conn, USER, {"id": movie_id, "title": "Hidden"})
-        layout_id = layouts.suggest(conn, layouts.monday_of(day(0)) if hasattr(layouts, "monday_of") else None)
+        layout_id = layouts.suggest(conn, layouts.week_start_of(day(0)))
         used = {r["title"] for r in conn.execute(
             """SELECT m.title FROM layout_slots s JOIN poster_variants v ON v.id = s.variant_id
                JOIN movies m ON m.id = v.movie_id WHERE s.layout_id = ?""", (layout_id,))}
@@ -205,3 +205,38 @@ def test_closing_as_no_stock_tells_the_person_until_they_dismiss_it():
             assert False
         except poster_requests.RequestError:
             pass
+
+
+def test_the_archive_lists_every_request_and_how_it_ended():
+    with fresh_db() as conn:
+        for n in range(2, 8):
+            conn.execute("INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, 'crew', 'x')", (f"u{n}", f"Person {n}", ))
+        movie_id, variant_id = add_movie(conn, "Old Film", 5, day(-60), copies=0, pull=day(-1))
+        rows = [  # user, status, extra columns
+            (1, "given", "given_variant_id = {v}, received_at = '2026-01-02'"),
+            (2, "given", "given_variant_id = {v}"),
+            (3, "cancelled", "no_stock_at = '2026-01-03'"),
+            (4, "cancelled", "voided_at = '2026-01-03'"),
+            (5, "cancelled", "resolved_at = '2026-01-03'"),
+            (6, "waiting", "id = id"),
+        ]
+        for n, (user_id, status, extra) in enumerate(rows):
+            conn.execute("INSERT INTO poster_requests (movie_id, user_id, kind, status, created_at) VALUES (?, ?, 'one_sheet', ?, ?)",
+                         (movie_id, user_id, status, f"2026-01-0{n + 1} 09:00:00"))
+            conn.execute(f"UPDATE poster_requests SET {extra.format(v=variant_id)} WHERE id = last_insert_rowid()")
+        archive.sweep(conn)
+        history = archive.request_history(conn, [movie_id])[movie_id]
+    assert (history["given"], history["short"], history["cancelled"]) == (2, 3, 1)
+    outcomes = [e["outcome"] for e in history["entries"]]
+    assert outcomes[0].startswith("Given") and outcomes[0].endswith("received")
+    assert outcomes[1].endswith("waiting for the person to confirm")
+    assert outcomes[2] == "Short: no stock remaining" and outcomes[3].startswith("Short: voided")
+    assert outcomes[4] == "Cancelled" and outcomes[5].startswith("Short: still waiting")
+    assert [e["person"] for e in history["entries"]][:2] == ["ann", "bo"]            # in line order
+
+
+def test_a_title_with_no_requests_has_an_empty_history():
+    with fresh_db() as conn:
+        movie_id, _ = add_movie(conn, "Quiet", 5, day(-60), copies=0, pull=day(-1))
+        assert archive.request_history(conn, [movie_id])[movie_id] == {"entries": [], "given": 0, "short": 0, "cancelled": 0}
+        assert archive.request_history(conn, []) == {}

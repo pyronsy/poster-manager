@@ -10,15 +10,19 @@ class LockedError(Exception):
     """The week's layout is locked and can't be changed."""
 
 
-def monday_of(value=None) -> date:
-    """The Monday of the week containing `value` (a 'YYYY-MM-DD' text). Defaults to this week."""
+WEEK_STARTS_ON = 4            # Friday (Monday is 0), the day new movies open
+
+
+def week_start_of(value=None) -> date:
+    """The Friday that starts the layout week containing `value` (a 'YYYY-MM-DD' text). Defaults to this week.
+    A week runs Friday to Thursday so it lines up with release dates."""
     day = parse_date(value) if isinstance(value, str) else None
     day = day or date.today()
-    return day - timedelta(days=day.weekday())
+    return day - timedelta(days=(day.weekday() - WEEK_STARTS_ON) % 7)
 
 
 def week_label(start: date) -> str:
-    return f"Week of {start:%b} {start.day}, {start.year}"
+    return f"Week of Fri {start:%b} {start.day}, {start.year}"
 
 
 LAYOUT_KIND = "one_sheet"        # layouts hold one-sheets only, unless a layout was suggested with "include other kinds" switched on
@@ -116,7 +120,7 @@ def auto_pull_dates(conn, today=None) -> list:
     """Set the pull date of a movie that has opened and has dropped off the layouts.
 
     A movie with no pull date, whose opening date has come, and that was on a locked layout, gets as its pull date the first
-    locked week after that where it isn't on the layout any more (that week's Monday), as long as this is on or after
+    locked week after that where it isn't on the layout any more (that week's Friday), as long as this is on or after
     its opening date. Dates a person has set are never changed. Returns [(movie_id, title, pull_date)] for what changed."""
     today = (today or date.today()).isoformat()
     changed = []
